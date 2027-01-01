@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../private/style.css?v=20270101-3">
+  <link rel="stylesheet" href="../private/style.css?v=20270101-4">
 </head>
 <body data-tab="healing">
   <header class="hero">
@@ -246,6 +246,7 @@
           <select id="healingViewSelect" class="input healing-view-select" aria-label="Healing section">
             <option value="healing-hands">Healing Hands</option>
             <option value="quick-list">Quick List</option>
+            <option value="practice">Practice</option>
             <option value="instructions">Instructions</option>
           </select>
           <button id="addHealingBtn" class="btn btn-primary healing-add-btn" type="button">+ Add Item</button>
@@ -253,6 +254,7 @@
 
         <div id="healingListMeta" class="list-meta">
           <span id="healingCountLabel">20 slots (7 filled) &middot; Max 50</span>
+          <button id="healingOfflineBtn" class="btn btn-ghost btn-xs healing-offline-btn" type="button">&#11015; Save Offline</button>
           <span class="drag-hint">Drag &#8942;&#8942; to reorder</span>
         </div>
 
@@ -333,6 +335,93 @@
             </article>
           </div>
         </div>
+      
+        <!-- View 4: Practice (Timed Rapid Cycling) -->
+        <div id="healingPracticeView" hidden>
+          <div class="practice-setup-card" id="practiceSetupCard">
+            <div class="practice-setup-head">
+              <h2 class="card-title">&#127775; Rapid Cycling Practice</h2>
+              <p class="muted-copy" id="practiceActiveSummary">Loading your active items&hellip;</p>
+            </div>
+
+            <div class="practice-preset-group">
+              <div class="practice-section-label">Timing Preset</div>
+              <div class="preset-grid" id="practicePresetGrid" role="radiogroup" aria-label="Practice timing preset">
+                <button type="button" class="preset-btn" data-preset="long" aria-pressed="false">
+                  <span class="preset-name">Long Meditation</span>
+                  <span class="preset-sub">5 min &middot; bowl at 2:30</span>
+                </button>
+                <button type="button" class="preset-btn active" data-preset="hour" aria-pressed="true">
+                  <span class="preset-name">1 Hour</span>
+                  <span class="preset-sub">3 min &middot; bowl at 1:30</span>
+                </button>
+                <button type="button" class="preset-btn" data-preset="1m" aria-pressed="false">
+                  <span class="preset-name">1 Min</span>
+                  <span class="preset-sub">1 min &middot; bowl at 30s</span>
+                </button>
+                <button type="button" class="preset-btn" data-preset="30s" aria-pressed="false">
+                  <span class="preset-name">30 Sec</span>
+                  <span class="preset-sub">30s &middot; bowl at 15s</span>
+                </button>
+                <button type="button" class="preset-btn" data-preset="10s" aria-pressed="false">
+                  <span class="preset-name">10 Sec Rapid</span>
+                  <span class="preset-sub">10s bell &middot; 5s sharp</span>
+                </button>
+                <button type="button" class="preset-btn" data-preset="1s" aria-pressed="false">
+                  <span class="preset-name">1 Sec Rapid</span>
+                  <span class="preset-sub">1s ring &middot; no halfway</span>
+                </button>
+                <button type="button" class="preset-btn preset-btn-wide" data-preset="custom" aria-pressed="false">
+                  <span class="preset-name">Custom Timing</span>
+                  <span class="preset-sub">Set your own minutes &amp; seconds</span>
+                </button>
+              </div>
+            </div>
+
+            <div id="practiceCustomRow" class="practice-custom-row" hidden>
+              <label class="field">
+                <span>Minutes</span>
+                <input id="practiceCustomMin" class="input" type="number" min="0" max="60" value="0" inputmode="numeric">
+              </label>
+              <label class="field">
+                <span>Seconds</span>
+                <input id="practiceCustomSec" class="input" type="number" min="0" max="59" value="20" inputmode="numeric">
+              </label>
+            </div>
+
+            <label class="practice-speedup-row">
+              <input id="practiceSpeedUpToggle" type="checkbox">
+              <span>
+                <strong>Speed up mode</strong>
+                <small>Each item gets 8% faster, down to a 25% floor (min 1s).</small>
+              </span>
+            </label>
+
+            <div class="practice-summary-bar">
+              <div>
+                <span class="practice-summary-label">Total Session</span>
+                <strong id="practiceTotalDuration" class="practice-summary-val">--</strong>
+              </div>
+              <div class="practice-summary-cues" id="practiceCueLegend">3-beep start &middot; Gong &amp; Bowl</div>
+            </div>
+
+            <div class="btn-row practice-start-row">
+              <button id="practiceStartBtn" class="btn btn-primary btn-full" type="button">&#9654; Start Practice</button>
+            </div>
+
+            <div class="practice-offline-row">
+              <button id="practiceOfflineBtn" class="btn btn-ghost btn-sm" type="button">&#11015; Save for Offline</button>
+              <span id="practiceOfflineStatus" class="muted-copy"></span>
+            </div>
+          </div>
+
+          <!-- Archive Recordings Placeholder -->
+          <div class="practice-archive-card">
+            <h3 class="practice-archive-title">&#127911; Archive.org Meditation Recordings</h3>
+            <p class="muted-copy">Recordings coming soon &mdash; audio-only tracks for eyes-closed practice will be linked here.</p>
+          </div>
+        </div>
+
       </section>
     </div>
   </main>
@@ -424,10 +513,40 @@
           <label for="healingOutcomeInput">Outcome</label>
           <textarea id="healingOutcomeInput" class="input textarea" rows="3" maxlength="4000" placeholder="The fulfilled outcome image..."></textarea>
         </div>
-        <div class="field">
-          <label for="healingImageInput">Image (Coming soon)</label>
-          <input id="healingImageInput" class="input" type="url" maxlength="2048" placeholder="Image URL (optional placeholder — full image uploads coming soon)">
-          <div class="field-hint">Image upload &amp; gallery features are coming soon. You can paste a direct image URL for now or leave blank.</div>
+        <div class="photo-upload-section">
+          <div class="photo-upload-slot">
+            <div class="photo-upload-head">
+              <span class="photo-upload-label">Dream Photo</span>
+              <span id="dreamPhotoStatus" class="photo-upload-status">No photo</span>
+            </div>
+            <div class="photo-upload-preview" id="dreamPhotoPreview">
+              <span class="photo-placeholder-text">800&times;800 square</span>
+            </div>
+            <div class="photo-upload-actions">
+              <label class="btn btn-ghost btn-sm photo-file-btn">
+                Choose Photo
+                <input id="healingDreamPhotoInput" type="file" accept="image/*" hidden>
+              </label>
+              <button id="removeDreamPhotoBtn" class="btn btn-danger-ghost btn-sm" type="button" hidden>Remove</button>
+            </div>
+          </div>
+
+          <div class="photo-upload-slot">
+            <div class="photo-upload-head">
+              <span class="photo-upload-label">Outcome Photo</span>
+              <span id="outcomePhotoStatus" class="photo-upload-status">No photo</span>
+            </div>
+            <div class="photo-upload-preview" id="outcomePhotoPreview">
+              <span class="photo-placeholder-text">800&times;800 square</span>
+            </div>
+            <div class="photo-upload-actions">
+              <label class="btn btn-ghost btn-sm photo-file-btn">
+                Choose Photo
+                <input id="healingOutcomePhotoInput" type="file" accept="image/*" hidden>
+              </label>
+              <button id="removeOutcomePhotoBtn" class="btn btn-danger-ghost btn-sm" type="button" hidden>Remove</button>
+            </div>
+          </div>
         </div>
         <div class="btn-row">
           <button id="healingEditSubmitBtn" class="btn btn-primary" type="submit">Save</button>
@@ -466,9 +585,62 @@
     </div>
   </div>
 
+
+  <!-- Full-Screen Practice Session Overlay -->
+  <div id="practiceStageOverlay" class="practice-stage-overlay" hidden role="dialog" aria-modal="true" aria-label="Rapid Cycling Practice Session">
+    <div class="practice-stage-inner">
+      <div class="practice-stage-top">
+        <div class="practice-item-counter" id="practiceItemCounter">Get Ready</div>
+        <div class="practice-time-remaining" id="practiceTimeRemaining">00:00</div>
+      </div>
+
+      <div class="practice-progress-track" aria-hidden="true">
+        <div class="practice-progress-fill" id="practiceProgressFill" style="width: 0%"></div>
+      </div>
+
+      <div class="practice-stage-body" id="practiceStageBody">
+        <!-- Countdown View -->
+        <div id="practiceCountdownView" class="practice-countdown-view" hidden>
+          <div class="practice-countdown-num" id="practiceCountdownNum">3</div>
+          <p class="practice-countdown-label">Get in position&hellip;</p>
+        </div>
+
+        <!-- Active Item View -->
+        <div id="practiceActiveView" class="practice-active-view" hidden>
+          <div class="practice-phase-pill" id="practicePhasePill">Dream</div>
+          <h2 class="practice-item-title" id="practiceItemTitle"></h2>
+          <div class="practice-photo-frame" id="practicePhotoFrame">
+            <img id="practicePhotoImg" alt="" hidden>
+            <div id="practicePhotoFallback" class="practice-photo-fallback" hidden></div>
+          </div>
+          <p class="practice-phase-caption" id="practicePhaseCaption"></p>
+          <div class="practice-item-timer" id="practiceItemTimer"></div>
+        </div>
+
+        <!-- Completion View -->
+        <div id="practiceCompleteView" class="practice-complete-view" hidden>
+          <div class="practice-complete-icon" aria-hidden="true">&#10024;</div>
+          <h2 class="practice-complete-title">Meditation Complete</h2>
+          <p class="practice-complete-sub" id="practiceCompleteSub"></p>
+          <div class="btn-row" style="justify-content: center; margin-top: 16px;">
+            <button id="practiceAgainBtn" class="btn btn-primary" type="button">Practice Again</button>
+            <button id="practiceDoneBtn" class="btn btn-ghost" type="button">Done</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="practice-stage-controls" id="practiceStageControls">
+        <button id="practiceBackBtn" class="btn btn-ghost btn-sm" type="button" aria-label="Previous item">&#9198; Back</button>
+        <button id="practicePauseBtn" class="btn btn-primary btn-sm" type="button">&#9208; Pause</button>
+        <button id="practiceSkipBtn" class="btn btn-ghost btn-sm" type="button" aria-label="Next item">Skip &#9197;</button>
+        <button id="practiceStopBtn" class="btn btn-danger-ghost btn-sm" type="button">&#9209; Stop</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script>window.__INITIAL_TAB__ = "healing";</script>
-  <script src="../private/app.js?v=20270101-2"></script>
+  <script src="../private/app.js?v=20270101-4"></script>
 </body>
 </html>

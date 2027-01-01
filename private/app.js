@@ -321,6 +321,11 @@ function clearPrivateContent() {
   for (const id of ["readerLinkBtn"]) {
     if ($(id)) $(id).removeAttribute("href");
   }
+  if (typeof stopPracticeSession === "function") stopPracticeSession();
+  if (typeof revokeAllHealingPhotoUrls === "function") revokeAllHealingPhotoUrls();
+  for (const img of document.querySelectorAll("#healingPanel img, #healingEditOverlay img, #practiceStageOverlay img")) {
+    img.removeAttribute("src");
+  }
 }
 
 function showLockGate(message = "") {
@@ -1165,14 +1170,20 @@ function updateHealingTrashBadge() {
 }
 
 function setHealingView(viewName) {
-  const v = viewName === "quick-list" ? "quick-list" : viewName === "instructions" ? "instructions" : "healing-hands";
+  const v = viewName === "quick-list" ? "quick-list"
+    : viewName === "instructions" ? "instructions"
+    : viewName === "practice" ? "practice"
+    : "healing-hands";
   state.healingView = v;
   $("healingViewSelect").value = v;
   $("healingHandsView").hidden = v !== "healing-hands";
   $("healingQuickView").hidden = v !== "quick-list";
   $("healingInstructionsView").hidden = v !== "instructions";
-  $("healingListMeta").hidden = v === "instructions";
-  $("addHealingBtn").hidden = v === "instructions";
+  $("healingPracticeView").hidden = v !== "practice";
+  const hideMeta = v === "instructions" || v === "practice";
+  $("healingListMeta").hidden = hideMeta;
+  $("addHealingBtn").hidden = hideMeta;
+  if (v === "practice") updatePracticeSetupSummary();
 }
 
 function isSafeImageUrl(u) {
@@ -1204,16 +1215,260 @@ async function reorderHealing(orderedIds) {
   }
 }
 
+// ---------- Healing Photos (Private KV + On-Device Cache Storage) ----------
+const PHOTO_CACHE_NAME = "jacobs-healing-photos-v1";
+const SOUND_CACHE_NAME = "jacobs-healing-sounds-v1";
+const PRACTICE_SOUND_NAMES = [
+  "countdown-beep",
+  "gong",
+  "singing-bowl",
+  "bell-ring",
+  "sharp-bell",
+  "completion",
+];
+
+const healingPhotoObjectUrls = new Map(); // cacheKey -> blob: URL
+let editPhotoDraft = {
+  dream: { blob: null, contentType: "", remove: false, previewUrl: "" },
+  outcome: { blob: null, contentType: "", remove: false, previewUrl: "" },
+};
+
+function healingPhotoCacheUrl(itemId, slot, version) {
+  return `${getApiBase()}/api/healing/${itemId}/photo/${slot}?v=${encodeURIComponent(version)}`;
+}
+
+function revokeAllHealingPhotoUrls() {
+  for (const url of healingPhotoObjectUrls.values()) {
+    try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+  }
+  healingPhotoObjectUrls.clear();
+  for (const slot of ["dream", "outcome"]) {
+    if (editPhotoDraft[slot]?.previewUrl) {
+      try { URL.revokeObjectURL(editPhotoDraft[slot].previewUrl); } catch { /* ignore */ }
+      editPhotoDraft[slot].previewUrl = "";
+    }
+  }
+}
+
+async function pruneOldPhotoCacheEntries(cache, itemId, slot, keepUrl = "") {
+  try {
+    const prefix = `${getApiBase()}/api/healing/${itemId}/photo/${slot}`;
+    const keys = await cache.keys();
+    await Promise.all(
+      keys
+        .filter((req) => req.url.startsWith(prefix) && req.url !== keepUrl)
+        .map((req) => cache.delete(req))
+    );
+  } catch { /* ignore */ }
+}
+
+async function deleteCachedHealingPhotos(itemId, slot = null) {
+  const slots = slot ? [slot] : ["dream", "outcome"];
+  for (const s of slots) {
+    for (const [k, objUrl] of Array.from(healingPhotoObjectUrls.entries())) {
+      if (k.startsWith(`${getApiBase()}/api/healing/${itemId}/photo/${s}`)) {
+        try { URL.revokeObjectURL(objUrl); } catch { /* ignore */ }
+        healingPhotoObjectUrls.delete(k);
+      }
+    }
+    if ("caches" in window) {
+      try {
+        const cache = await caches.open(PHOTO_CACHE_NAME);
+        await pruneOldPhotoCacheEntries(cache, itemId, s, "");
+      } catch { /* ignore */ }
+    }
+  }
+}
+
+async function putBlobInPhotoCache(itemId, slot, version, blob, contentType) {
+  const cacheUrl = healingPhotoCacheUrl(itemId, slot, version);
+  const objUrl = URL.createObjectURL(blob);
+  const prev = healingPhotoObjectUrls.get(cacheUrl);
+  if (prev) {
+    try { URL.revokeObjectURL(prev); } catch { /* ignore */ }
+  }
+  healingPhotoObjectUrls.set(cacheUrl, objUrl);
+  if ("caches" in window) {
+    try {
+      const cache = await caches.open(PHOTO_CACHE_NAME);
+      await pruneOldPhotoCacheEntries(cache, itemId, slot, cacheUrl);
+      await cache.put(cacheUrl, new Response(blob, {
+        status: 200,
+        headers: { "Content-Type": contentType || blob.type || "image/webp" },
+      }));
+    } catch { /* ignore */ }
+  }
+  return objUrl;
+}
+
+async function getHealingPhotoUrl(itemId, slot, version) {
+  if (!itemId || !version) return "";
+  const cacheUrl = healingPhotoCacheUrl(itemId, slot, version);
+  if (healingPhotoObjectUrls.has(cacheUrl)) {
+    return healingPhotoObjectUrls.get(cacheUrl);
+  }
+
+  // 1. Check on-device Cache Storage first (zero network bandwidth on reload!)
+  if ("caches" in window) {
+    try {
+      const cache = await caches.open(PHOTO_CACHE_NAME);
+      const cached = await cache.match(cacheUrl);
+      if (cached) {
+        const blob = await cached.blob();
+        const objUrl = URL.createObjectURL(blob);
+        healingPhotoObjectUrls.set(cacheUrl, objUrl);
+        return objUrl;
+      }
+    } catch { /* fall through to network */ }
+  }
+
+  // 2. Fetch privately with session token
+  if (!state.token) return "";
+  const res = await fetch(cacheUrl, {
+    headers: { Authorization: "Bearer " + state.token },
+  });
+  if (res.status === 401) {
+    clearSession();
+    showLockGate("Your session expired. Please enter your passcode again.");
+    return "";
+  }
+  if (!res.ok) return "";
+  const blob = await res.blob();
+  const contentType = res.headers.get("Content-Type") || blob.type || "image/webp";
+  return await putBlobInPhotoCache(itemId, slot, version, blob, contentType);
+}
+
+function formatKb(bytes) {
+  if (!bytes || bytes < 1024) return `${bytes || 0} B`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+function canvasToBlob(canvas, type, quality) {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), type, quality);
+  });
+}
+
+async function loadImageSource(file) {
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bmp = await createImageBitmap(file);
+      return { source: bmp, width: bmp.width, height: bmp.height, close: () => bmp.close() };
+    } catch { /* fallback to Image */ }
+  }
+  return await new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      resolve({
+        source: img,
+        width: img.naturalWidth || img.width,
+        height: img.naturalHeight || img.height,
+        close: () => URL.revokeObjectURL(url),
+      });
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not read that image file."));
+    };
+    img.src = url;
+  });
+}
+
+async function processImageToSquare800(file) {
+  const loaded = await loadImageSource(file);
+  try {
+    const size = 800;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    const side = Math.min(loaded.width, loaded.height);
+    const sx = Math.floor((loaded.width - side) / 2);
+    const sy = Math.floor((loaded.height - side) / 2);
+    ctx.drawImage(loaded.source, sx, sy, side, side, 0, 0, size, size);
+
+    // Prefer WebP; fall back to JPEG if browser lacks WebP encoder
+    let format = "image/webp";
+    let testBlob = await canvasToBlob(canvas, format, 0.82);
+    if (!testBlob || testBlob.type !== "image/webp") {
+      format = "image/jpeg";
+      testBlob = await canvasToBlob(canvas, format, 0.82);
+    }
+
+    // Gently step down quality if larger than ~105 KB to target 50-100 KB
+    let bestBlob = testBlob;
+    for (const q of [0.72, 0.62, 0.52, 0.42]) {
+      if (!bestBlob || bestBlob.size <= 105 * 1024) break;
+      const next = await canvasToBlob(canvas, format, q);
+      if (next) bestBlob = next;
+    }
+
+    if (!bestBlob) throw new Error("Could not compress image.");
+    if (bestBlob.size > 495 * 1024) {
+      throw new Error("Compressed photo is still over 500 KB. Try another photo.");
+    }
+    return {
+      blob: bestBlob,
+      contentType: format,
+      sizeBytes: bestBlob.size,
+      label: format === "image/webp" ? "WebP" : "JPEG",
+    };
+  } finally {
+    loaded.close();
+  }
+}
+
+function resetEditPhotoDraft() {
+  for (const slot of ["dream", "outcome"]) {
+    if (editPhotoDraft[slot]?.previewUrl) {
+      try { URL.revokeObjectURL(editPhotoDraft[slot].previewUrl); } catch { /* ignore */ }
+    }
+    editPhotoDraft[slot] = { blob: null, contentType: "", remove: false, previewUrl: "" };
+  }
+}
+
+function renderEditPhotoSlot(slot, imgUrl, statusText, hasPhoto) {
+  const preview = $(slot === "dream" ? "dreamPhotoPreview" : "outcomePhotoPreview");
+  const status = $(slot === "dream" ? "dreamPhotoStatus" : "outcomePhotoStatus");
+  const removeBtn = $(slot === "dream" ? "removeDreamPhotoBtn" : "removeOutcomePhotoBtn");
+  preview.textContent = "";
+  if (imgUrl) {
+    preview.appendChild(el("img", { src: imgUrl, alt: slot === "dream" ? "Dream preview" : "Outcome preview" }));
+  } else {
+    preview.appendChild(el("span", { class: "photo-placeholder-text" }, "800×800 square"));
+  }
+  status.textContent = statusText;
+  removeBtn.hidden = !hasPhoto;
+}
+
 function openHealingEditModal(item = null, slotNumber = null) {
   $("healingEditMsg").textContent = "";
+  resetEditPhotoDraft();
+  $("healingDreamPhotoInput").value = "";
+  $("healingOutcomePhotoInput").value = "";
+
   if (item) {
     $("healingEditId").value = item.id;
     $("healingEditHeading").textContent = slotNumber ? `Update #${slotNumber}` : "Update Dream Item";
     $("healingTitleInput").value = item.title || "";
     $("healingDreamInput").value = item.dream || "";
     $("healingOutcomeInput").value = item.outcome || "";
-    $("healingImageInput").value = item.imageUrl || "";
     $("healingEditSubmitBtn").textContent = "Save Changes";
+
+    for (const slot of ["dream", "outcome"]) {
+      const v = slot === "dream" ? item.dreamImageV : item.outcomeImageV;
+      if (v) {
+        renderEditPhotoSlot(slot, "", "Loading saved photo…", true);
+        getHealingPhotoUrl(item.id, slot, v).then((url) => {
+          if ($("healingEditId").value === item.id && !editPhotoDraft[slot].blob && !editPhotoDraft[slot].remove) {
+            renderEditPhotoSlot(slot, url, url ? "Saved · Cached" : "No photo", !!url);
+          }
+        });
+      } else {
+        renderEditPhotoSlot(slot, "", "No photo", false);
+      }
+    }
   } else {
     if (state.healing.length >= HEALING_MAX_ITEMS) {
       showToast(`Maximum ${HEALING_MAX_ITEMS} items reached.`);
@@ -1223,6 +1478,8 @@ function openHealingEditModal(item = null, slotNumber = null) {
     $("healingEditHeading").textContent = `Add Item #${state.healing.length + 1}`;
     $("healingEditForm").reset();
     $("healingEditSubmitBtn").textContent = "Add Item";
+    renderEditPhotoSlot("dream", "", "No photo", false);
+    renderEditPhotoSlot("outcome", "", "No photo", false);
   }
   $("healingEditOverlay").hidden = false;
   setTimeout(() => $("healingTitleInput").focus(), 40);
@@ -1231,6 +1488,114 @@ function openHealingEditModal(item = null, slotNumber = null) {
 function closeHealingEditModal() {
   $("healingEditOverlay").hidden = true;
   $("healingEditMsg").textContent = "";
+  resetEditPhotoDraft();
+}
+
+async function handlePhotoFilePick(slot, file) {
+  if (!file) return;
+  const statusEl = $(slot === "dream" ? "dreamPhotoStatus" : "outcomePhotoStatus");
+  statusEl.textContent = "Processing 800×800…";
+  try {
+    const processed = await processImageToSquare800(file);
+    if (editPhotoDraft[slot].previewUrl) {
+      try { URL.revokeObjectURL(editPhotoDraft[slot].previewUrl); } catch { /* ignore */ }
+    }
+    const previewUrl = URL.createObjectURL(processed.blob);
+    editPhotoDraft[slot] = {
+      blob: processed.blob,
+      contentType: processed.contentType,
+      remove: false,
+      previewUrl,
+    };
+    renderEditPhotoSlot(
+      slot,
+      previewUrl,
+      `Ready: 800×800 ${processed.label} · ${formatKb(processed.sizeBytes)}`,
+      true
+    );
+  } catch (err) {
+    statusEl.textContent = err?.message || "Could not process photo.";
+  }
+}
+
+async function uploadHealingPhoto(itemId, slot, blob, contentType) {
+  const res = await fetch(`${getApiBase()}/api/healing/${itemId}/photo/${slot}`, {
+    method: "PUT",
+    headers: {
+      Authorization: "Bearer " + state.token,
+      "Content-Type": contentType,
+    },
+    body: blob,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) {
+    clearSession();
+    showLockGate("Your session expired. Please enter your passcode again.");
+  }
+  if (!res.ok) return { ok: false, error: data.error || "Could not upload photo." };
+  if (data.v) {
+    await putBlobInPhotoCache(itemId, slot, data.v, blob, contentType);
+  }
+  return { ok: true, data };
+}
+
+async function deleteHealingPhoto(itemId, slot) {
+  const res = await apiRequest(`/api/healing/${itemId}/photo/${slot}`, { method: "DELETE" });
+  if (res.ok) {
+    await deleteCachedHealingPhotos(itemId, slot);
+  }
+  return res;
+}
+
+async function saveAllForOffline(statusEl, triggerBtn) {
+  if (triggerBtn) triggerBtn.disabled = true;
+  if (statusEl) statusEl.textContent = "Caching photos & sounds…";
+  try {
+    let photoCount = 0;
+    const activeItems = state.healing.filter((it) => it.title || it.dream || it.outcome || it.dreamImageV || it.outcomeImageV);
+    for (const item of activeItems) {
+      if (item.dreamImageV) {
+        const u = await getHealingPhotoUrl(item.id, "dream", item.dreamImageV);
+        if (u) photoCount += 1;
+      }
+      if (item.outcomeImageV) {
+        const u = await getHealingPhotoUrl(item.id, "outcome", item.outcomeImageV);
+        if (u) photoCount += 1;
+      }
+    }
+    let soundCount = 0;
+    const soundCache = "caches" in window ? await caches.open(SOUND_CACHE_NAME).catch(() => null) : null;
+    for (const name of PRACTICE_SOUND_NAMES) {
+      const soundUrl = new URL(`../private/sounds/${name}.mp3`, window.location.href).href;
+      try {
+        let ok = false;
+        if (soundCache) {
+          const hit = await soundCache.match(soundUrl);
+          if (hit) {
+            ok = true;
+          } else {
+            const resp = await fetch(soundUrl);
+            if (resp.ok) {
+              await soundCache.put(soundUrl, resp.clone());
+              ok = true;
+            }
+          }
+        } else {
+          const resp = await fetch(soundUrl);
+          ok = resp.ok;
+        }
+        if (ok) soundCount += 1;
+      } catch { /* ignore individual sound failure */ }
+    }
+    const msg = `Saved ${photoCount} photo${photoCount === 1 ? "" : "s"} & ${soundCount} sounds offline`;
+    if (statusEl) statusEl.textContent = msg;
+    showToast(msg);
+  } catch {
+    if (statusEl) statusEl.textContent = "Offline save failed.";
+    showToast("Could not save all files offline.");
+  } finally {
+    if (triggerBtn) triggerBtn.disabled = false;
+  }
 }
 
 async function trashHealingItem(id) {
@@ -1312,7 +1677,7 @@ function renderHealingTrash() {
 function renderHealing() {
   updateHealingTrashBadge();
   const total = state.healing.length;
-  const filled = state.healing.filter((it) => it.title || it.dream || it.outcome).length;
+  const filled = state.healing.filter((it) => it.title || it.dream || it.outcome || it.dreamImageV || it.outcomeImageV).length;
   $("healingCountLabel").textContent = `${total} slots (${filled} filled) · Max ${HEALING_MAX_ITEMS}`;
   $("addHealingBtn").disabled = total >= HEALING_MAX_ITEMS;
 
@@ -1322,7 +1687,7 @@ function renderHealing() {
 
   state.healing.forEach((item, idx) => {
     const num = idx + 1;
-    const isEmpty = !item.title && !item.dream && !item.outcome && !item.imageUrl;
+    const isEmpty = !item.title && !item.dream && !item.outcome && !item.dreamImageV && !item.outcomeImageV;
     const li = el("li", {
       class: "item-card healing-card" + (isEmpty ? " empty-slot" : ""),
       dataset: { id: item.id },
@@ -1357,17 +1722,40 @@ function renderHealing() {
     outcomeBlock.appendChild(el("div", { class: "healing-field-text" + (item.outcome ? "" : " is-empty") }, item.outcome || "Not set yet"));
     body.appendChild(outcomeBlock);
 
-    const imgBox = el("div", { class: "healing-image-box" });
-    if (isSafeImageUrl(item.imageUrl)) {
-      const img = el("img", { src: item.imageUrl, alt: item.title || `Dream ${num}`, loading: "lazy" });
-      img.addEventListener("error", () => {
-        imgBox.textContent = "Image preview unavailable (Image uploads coming soon)";
-      });
-      imgBox.appendChild(img);
-    } else {
-      imgBox.textContent = "Image area — Coming soon";
+    const photosStack = el("div", { class: "healing-photos-stack" });
+    for (const [slot, labelText, version] of [
+      ["dream", "Dream", item.dreamImageV],
+      ["outcome", "Outcome", item.outcomeImageV],
+    ]) {
+      const fig = el("figure", { class: "healing-photo-figure", dataset: { slot } });
+      const frame = el("div", { class: "healing-photo-frame" });
+      if (version) {
+        const loadingHint = el("div", { class: "healing-photo-empty" }, "Loading photo…");
+        frame.appendChild(loadingHint);
+        getHealingPhotoUrl(item.id, slot, version).then((objUrl) => {
+          if (!frame.isConnected) return;
+          frame.textContent = "";
+          if (objUrl) {
+            frame.appendChild(el("img", {
+              src: objUrl,
+              alt: `${item.title || "Item " + num} — ${labelText}`,
+              loading: "lazy",
+            }));
+          } else {
+            frame.appendChild(el("div", { class: "healing-photo-empty" }, `${labelText} photo unavailable`));
+          }
+        });
+      } else {
+        const emptyBox = el("div", { class: "healing-photo-empty" });
+        emptyBox.appendChild(el("span", { class: "healing-photo-empty-icon", "aria-hidden": "true" }, "🖼"));
+        emptyBox.appendChild(document.createTextNode(`No ${labelText} photo yet — tap Update to add`));
+        frame.appendChild(emptyBox);
+      }
+      fig.appendChild(frame);
+      fig.appendChild(el("figcaption", { class: "healing-photo-caption" }, labelText));
+      photosStack.appendChild(fig);
     }
-    body.appendChild(imgBox);
+    body.appendChild(photosStack);
 
     const actions = el("div", { class: "healing-card-actions" });
     actions.appendChild(el("button", {
@@ -1422,7 +1810,504 @@ function renderHealing() {
 
     quickList.appendChild(li);
   });
+  if (typeof updatePracticeSetupSummary === "function") updatePracticeSetupSummary();
+
 }
+
+
+// ---------- Practice View (Timed Rapid Cycling + Drift-Free Audio Engine) ----------
+const PRACTICE_PRESETS = {
+  long: { label: "Long Meditation", itemSec: 300, halfwaySec: 150, itemCue: "gong", halfCue: "singing-bowl", legend: "3-beep start · Gong & Bowl" },
+  hour: { label: "1 Hour", itemSec: 180, halfwaySec: 90, itemCue: "gong", halfCue: "singing-bowl", legend: "3-beep start · Gong & Bowl" },
+  "1m": { label: "1 Min", itemSec: 60, halfwaySec: 30, itemCue: "gong", halfCue: "singing-bowl", legend: "3-beep start · Gong & Bowl" },
+  "30s": { label: "30 Sec", itemSec: 30, halfwaySec: 15, itemCue: "gong", halfCue: "singing-bowl", legend: "3-beep start · Gong & Bowl" },
+  "10s": { label: "10 Sec Rapid", itemSec: 10, halfwaySec: 5, itemCue: "bell-ring", halfCue: "sharp-bell", legend: "3-beep start · Bell & Sharp Bell" },
+  "1s": { label: "1 Sec Rapid", itemSec: 1, halfwaySec: null, itemCue: "bell-ring", halfCue: null, ringOnFirst: true, legend: "3-beep start · 1 Ring/Item" },
+};
+
+const practiceState = {
+  preset: "hour",
+  running: false,
+  paused: false,
+  completed: false,
+  items: [],
+  schedule: [], // [{ item, startMs, halfwayMs, endMs, durationMs }]
+  totalMs: 0,
+  config: null,
+  startPerfMs: 0,
+  pausedElapsedMs: 0,
+  firedCues: new Set(),
+  rafId: null,
+  backupTimerId: null,
+  audioCtx: null,
+  soundBuffers: new Map(),
+  wakeLock: null,
+  lastRenderedKey: "",
+};
+
+function getActiveHealingItems() {
+  return state.healing.filter((it) => it.title || it.dream || it.outcome || it.dreamImageV || it.outcomeImageV);
+}
+
+function getPracticeConfig() {
+  if (practiceState.preset !== "custom") {
+    return { ...PRACTICE_PRESETS[practiceState.preset] };
+  }
+  const mins = Math.max(0, Math.min(60, parseInt($("practiceCustomMin")?.value || "0", 10) || 0));
+  const secs = Math.max(0, Math.min(59, parseInt($("practiceCustomSec")?.value || "0", 10) || 0));
+  const itemSec = Math.max(1, mins * 60 + secs);
+  const hasHalf = itemSec >= 2;
+  const itemCue = itemSec >= 15 ? "gong" : "bell-ring";
+  const halfCue = !hasHalf ? null : itemSec >= 15 ? "singing-bowl" : "sharp-bell";
+  const legend = !hasHalf
+    ? "3-beep start · 1 Ring/Item"
+    : itemSec >= 15
+    ? "3-beep start · Gong & Bowl"
+    : "3-beep start · Bell & Sharp Bell";
+  return {
+    label: "Custom",
+    itemSec,
+    halfwaySec: hasHalf ? itemSec / 2 : null,
+    itemCue,
+    halfCue,
+    ringOnFirst: !hasHalf,
+    legend,
+  };
+}
+
+function buildPracticeSchedule(items, config, speedUp) {
+  const countdownMs = 3000;
+  let cursorMs = countdownMs;
+  const baseMs = config.itemSec * 1000;
+  const floorMs = Math.max(1000, Math.round(baseMs * 0.25));
+  const schedule = [];
+
+  for (let i = 0; i < items.length; i++) {
+    const durMs = speedUp
+      ? Math.max(floorMs, Math.round(baseMs * Math.pow(0.92, i)))
+      : baseMs;
+    const halfwayMs = config.halfwaySec !== null && durMs >= 2000
+      ? cursorMs + Math.round(durMs / 2)
+      : null;
+    schedule.push({
+      index: i,
+      item: items[i],
+      startMs: cursorMs,
+      halfwayMs,
+      endMs: cursorMs + durMs,
+      durationMs: durMs,
+    });
+    cursorMs += durMs;
+  }
+  return { schedule, totalMs: cursorMs, countdownMs };
+}
+
+function formatDurationHuman(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) return `${hrs}h ${String(mins).padStart(2, "0")}m ${String(secs).padStart(2, "0")}s`;
+  if (mins > 0) return `${mins}m ${String(secs).padStart(2, "0")}s`;
+  return `${secs}s`;
+}
+
+function formatClockMmSs(ms) {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function updatePracticeSetupSummary() {
+  const active = getActiveHealingItems();
+  const cfg = getPracticeConfig();
+  const speedUp = !!$("practiceSpeedUpToggle")?.checked;
+  const { totalMs } = buildPracticeSchedule(active, cfg, speedUp);
+
+  if ($("practiceActiveSummary")) {
+    $("practiceActiveSummary").textContent = active.length > 0
+      ? `${active.length} active item${active.length === 1 ? "" : "s"} in your list order (empty slots skipped).`
+      : "Add at least one item in Healing Hands before starting Practice.";
+  }
+  if ($("practiceTotalDuration")) {
+    $("practiceTotalDuration").textContent = active.length > 0 ? formatDurationHuman(totalMs) : "0s";
+  }
+  if ($("practiceCueLegend")) {
+    $("practiceCueLegend").textContent = cfg.legend;
+  }
+  if ($("practiceStartBtn")) {
+    $("practiceStartBtn").disabled = active.length === 0;
+  }
+}
+
+async function ensurePracticeAudioReady() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return;
+  if (!practiceState.audioCtx) {
+    practiceState.audioCtx = new AudioCtx();
+  }
+  if (practiceState.audioCtx.state === "suspended") {
+    try { await practiceState.audioCtx.resume(); } catch { /* ignore */ }
+  }
+  // Play silent 1-sample buffer immediately to unlock iOS Safari audio
+  try {
+    const silent = practiceState.audioCtx.createBuffer(1, 1, 22050);
+    const src = practiceState.audioCtx.createBufferSource();
+    src.buffer = silent;
+    src.connect(practiceState.audioCtx.destination);
+    src.start(0);
+  } catch { /* ignore */ }
+
+  const soundCache = "caches" in window ? await caches.open(SOUND_CACHE_NAME).catch(() => null) : null;
+  await Promise.all(
+    PRACTICE_SOUND_NAMES.map(async (name) => {
+      if (practiceState.soundBuffers.has(name)) return;
+      const soundUrl = new URL(`../private/sounds/${name}.mp3`, window.location.href).href;
+      try {
+        let resp = soundCache ? await soundCache.match(soundUrl) : null;
+        if (!resp) {
+          resp = await fetch(soundUrl);
+          if (resp.ok && soundCache) {
+            await soundCache.put(soundUrl, resp.clone()).catch(() => {});
+          }
+        }
+        if (resp && resp.ok) {
+          const arrBuf = await resp.arrayBuffer();
+          const decoded = await practiceState.audioCtx.decodeAudioData(arrBuf.slice(0));
+          practiceState.soundBuffers.set(name, decoded);
+        }
+      } catch { /* fallback oscillator handles missing buffer */ }
+    })
+  );
+}
+
+function playPracticeCue(cueName, meta = {}) {
+  const elapsedMs = Math.round(practiceState.running ? performance.now() - practiceState.startPerfMs : 0);
+  if (!Array.isArray(window.__PRACTICE_EVENTS__)) window.__PRACTICE_EVENTS__ = [];
+  window.__PRACTICE_EVENTS__.push({ cue: cueName, elapsedMs, ...meta });
+
+  const ctx = practiceState.audioCtx;
+  if (!ctx) return;
+  if (ctx.state === "suspended") {
+    ctx.resume().catch(() => {});
+  }
+  const buf = practiceState.soundBuffers.get(cueName);
+  if (buf) {
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.start(0);
+      return;
+    } catch { /* fall through */ }
+  }
+  // Gentle Web Audio fallback tone if buffer wasn't loaded
+  try {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = cueName === "gong" ? 130 : cueName === "singing-bowl" ? 294 : cueName === "completion" ? 523 : 660;
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+  } catch { /* ignore */ }
+}
+
+async function requestPracticeWakeLock() {
+  if (!("wakeLock" in navigator) || !navigator.wakeLock?.request) return;
+  try {
+    practiceState.wakeLock = await navigator.wakeLock.request("screen");
+    practiceState.wakeLock.addEventListener("release", () => {
+      practiceState.wakeLock = null;
+    });
+  } catch { /* ignore unsupported/denied */ }
+}
+
+function releasePracticeWakeLock() {
+  if (practiceState.wakeLock) {
+    try { practiceState.wakeLock.release(); } catch { /* ignore */ }
+    practiceState.wakeLock = null;
+  }
+}
+
+function renderPracticeActiveItem(entry, phase) {
+  const renderKey = `${entry.index}:${phase}:${entry.item.id}`;
+  if (practiceState.lastRenderedKey === renderKey) return;
+  practiceState.lastRenderedKey = renderKey;
+
+  const isOutcome = phase === "outcome";
+  $("practiceItemCounter").textContent = `Item ${entry.index + 1} of ${practiceState.schedule.length}`;
+  const pill = $("practicePhasePill");
+  pill.textContent = isOutcome ? "Outcome" : "Dream";
+  pill.classList.toggle("is-outcome", isOutcome);
+  $("practiceItemTitle").textContent = entry.item.title || `Item #${entry.index + 1}`;
+
+  const captionText = isOutcome ? (entry.item.outcome || "") : (entry.item.dream || "");
+  $("practicePhaseCaption").textContent = captionText;
+
+  const imgEl = $("practicePhotoImg");
+  const fallbackEl = $("practicePhotoFallback");
+  const version = isOutcome ? entry.item.outcomeImageV : entry.item.dreamImageV;
+
+  if (version) {
+    imgEl.hidden = true;
+    fallbackEl.hidden = false;
+    fallbackEl.textContent = "Loading photo…";
+    getHealingPhotoUrl(entry.item.id, isOutcome ? "outcome" : "dream", version).then((objUrl) => {
+      if (practiceState.lastRenderedKey !== renderKey) return;
+      if (objUrl) {
+        imgEl.src = objUrl;
+        imgEl.alt = `${entry.item.title || "Item"} — ${isOutcome ? "Outcome" : "Dream"}`;
+        imgEl.hidden = false;
+        fallbackEl.hidden = true;
+      } else {
+        imgEl.hidden = true;
+        fallbackEl.hidden = false;
+        fallbackEl.textContent = captionText || (isOutcome ? "Visualize the fulfilled Outcome" : "Visualize your Dream");
+      }
+    });
+  } else {
+    imgEl.hidden = true;
+    imgEl.removeAttribute("src");
+    fallbackEl.hidden = false;
+    fallbackEl.textContent = captionText || (isOutcome ? "Visualize the fulfilled Outcome" : "Visualize your Dream");
+  }
+}
+
+function tickPracticeSession() {
+  if (!practiceState.running || practiceState.paused) return;
+
+  const elapsedMs = performance.now() - practiceState.startPerfMs;
+  const { schedule, totalMs, config } = practiceState;
+
+  // Progress bar & remaining session time
+  const pct = Math.max(0, Math.min(100, (elapsedMs / totalMs) * 100));
+  $("practiceProgressFill").style.width = pct.toFixed(2) + "%";
+  $("practiceTimeRemaining").textContent = formatClockMmSs(Math.max(0, totalMs - elapsedMs));
+
+  // 1. Countdown phase (0..3000ms)
+  if (elapsedMs < 3000) {
+    $("practiceCountdownView").hidden = false;
+    $("practiceActiveView").hidden = true;
+    $("practiceCompleteView").hidden = true;
+    $("practiceStageControls").hidden = false;
+
+    const secIdx = Math.min(2, Math.floor(elapsedMs / 1000)); // 0, 1, 2
+    $("practiceCountdownNum").textContent = String(3 - secIdx);
+    $("practiceItemCounter").textContent = "Get Ready";
+
+    for (let b = 0; b <= secIdx; b++) {
+      const key = "beep-" + b;
+      if (!practiceState.firedCues.has(key)) {
+        practiceState.firedCues.add(key);
+        playPracticeCue("countdown-beep", { phase: "countdown", beep: b + 1 });
+      }
+    }
+    return;
+  }
+
+  // Ensure all countdown beeps are marked fired
+  practiceState.firedCues.add("beep-0");
+  practiceState.firedCues.add("beep-1");
+  practiceState.firedCues.add("beep-2");
+
+  // 2. Completion phase
+  if (elapsedMs >= totalMs) {
+    if (!practiceState.firedCues.has("completion")) {
+      practiceState.firedCues.add("completion");
+      playPracticeCue("completion", { phase: "complete" });
+    }
+    practiceState.running = false;
+    practiceState.completed = true;
+    clearPracticeTimers();
+    releasePracticeWakeLock();
+    $("practiceCountdownView").hidden = true;
+    $("practiceActiveView").hidden = true;
+    $("practiceCompleteView").hidden = false;
+    $("practiceStageControls").hidden = true;
+    $("practiceItemCounter").textContent = "Complete";
+    $("practiceTimeRemaining").textContent = "00:00";
+    $("practiceProgressFill").style.width = "100%";
+    $("practiceCompleteSub").textContent = `You cycled through ${schedule.length} item${schedule.length === 1 ? "" : "s"} (${formatDurationHuman(totalMs)}).`;
+    return;
+  }
+
+  // 3. Active item phase
+  $("practiceCountdownView").hidden = true;
+  $("practiceActiveView").hidden = false;
+  $("practiceCompleteView").hidden = true;
+  $("practiceStageControls").hidden = false;
+
+  let current = schedule[schedule.length - 1];
+  for (let i = 0; i < schedule.length; i++) {
+    if (elapsedMs < schedule[i].endMs) {
+      current = schedule[i];
+      break;
+    }
+  }
+
+  // Fire item start cue (for item > 0, or item 0 when ringOnFirst is true)
+  if ((current.index > 0 || config.ringOnFirst) && elapsedMs >= current.startMs) {
+    const startKey = "item-start-" + current.index;
+    if (!practiceState.firedCues.has(startKey)) {
+      practiceState.firedCues.add(startKey);
+      playPracticeCue(config.itemCue, { phase: "dream", itemIndex: current.index });
+    }
+  }
+
+  // Determine Dream vs Outcome phase
+  let phase = "dream";
+  if (current.halfwayMs !== null && elapsedMs >= current.halfwayMs) {
+    phase = "outcome";
+    const halfKey = "item-half-" + current.index;
+    if (!practiceState.firedCues.has(halfKey)) {
+      practiceState.firedCues.add(halfKey);
+      if (config.halfCue) {
+        playPracticeCue(config.halfCue, { phase: "outcome", itemIndex: current.index });
+      }
+    }
+  }
+
+  renderPracticeActiveItem(current, phase);
+  const itemRemMs = Math.max(0, current.endMs - elapsedMs);
+  $("practiceItemTimer").textContent = `Item time left: ${formatClockMmSs(itemRemMs)}`;
+}
+
+function clearPracticeTimers() {
+  if (practiceState.rafId !== null) {
+    cancelAnimationFrame(practiceState.rafId);
+    practiceState.rafId = null;
+  }
+  if (practiceState.backupTimerId !== null) {
+    clearInterval(practiceState.backupTimerId);
+    practiceState.backupTimerId = null;
+  }
+}
+
+function startPracticeLoop() {
+  clearPracticeTimers();
+  const loop = () => {
+    if (!practiceState.running || practiceState.paused) return;
+    tickPracticeSession();
+    if (practiceState.running && !practiceState.paused) {
+      practiceState.rafId = requestAnimationFrame(loop);
+    }
+  };
+  practiceState.rafId = requestAnimationFrame(loop);
+  // Backup timer keeps audio cues firing even if rAF is throttled
+  practiceState.backupTimerId = setInterval(() => {
+    if (practiceState.running && !practiceState.paused) tickPracticeSession();
+  }, 50);
+}
+
+async function startPracticeSession() {
+  const active = getActiveHealingItems();
+  if (active.length === 0) {
+    showToast("Add at least one item in Healing Hands first.");
+    return;
+  }
+  // Unlock Web Audio synchronously within user gesture before awaiting
+  const audioPrep = ensurePracticeAudioReady();
+
+  const config = getPracticeConfig();
+  const speedUp = !!$("practiceSpeedUpToggle")?.checked;
+  const { schedule, totalMs } = buildPracticeSchedule(active, config, speedUp);
+
+  // Preload active item photos in background so switches are instantaneous
+  for (const it of active) {
+    if (it.dreamImageV) getHealingPhotoUrl(it.id, "dream", it.dreamImageV).catch(() => {});
+    if (it.outcomeImageV) getHealingPhotoUrl(it.id, "outcome", it.outcomeImageV).catch(() => {});
+  }
+
+  await audioPrep;
+
+  window.__PRACTICE_EVENTS__ = [];
+  practiceState.items = active;
+  practiceState.schedule = schedule;
+  practiceState.totalMs = totalMs;
+  practiceState.config = config;
+  practiceState.running = true;
+  practiceState.paused = false;
+  practiceState.completed = false;
+  practiceState.firedCues = new Set();
+  practiceState.lastRenderedKey = "";
+  practiceState.startPerfMs = performance.now();
+  practiceState.pausedElapsedMs = 0;
+
+  $("practicePauseBtn").textContent = "⏸ Pause";
+  $("practiceStageOverlay").hidden = false;
+  requestPracticeWakeLock();
+  tickPracticeSession();
+  startPracticeLoop();
+}
+
+function togglePracticePause() {
+  if (!practiceState.running) return;
+  if (!practiceState.paused) {
+    practiceState.paused = true;
+    practiceState.pausedElapsedMs = performance.now() - practiceState.startPerfMs;
+    clearPracticeTimers();
+    $("practicePauseBtn").textContent = "▶ Resume";
+  } else {
+    practiceState.paused = false;
+    practiceState.startPerfMs = performance.now() - practiceState.pausedElapsedMs;
+    $("practicePauseBtn").textContent = "⏸ Pause";
+    tickPracticeSession();
+    startPracticeLoop();
+  }
+}
+
+function jumpPracticeItem(delta) {
+  if (!practiceState.running || practiceState.schedule.length === 0) return;
+  const elapsedMs = practiceState.paused
+    ? practiceState.pausedElapsedMs
+    : performance.now() - practiceState.startPerfMs;
+
+  let curIdx = 0;
+  for (let i = 0; i < practiceState.schedule.length; i++) {
+    if (elapsedMs >= practiceState.schedule[i].startMs) curIdx = i;
+  }
+  const targetIdx = Math.max(0, Math.min(practiceState.schedule.length - 1, curIdx + delta));
+  const targetStartMs = practiceState.schedule[targetIdx].startMs;
+
+  // Mark cues before targetIdx as fired, clear targetIdx and later so they play cleanly
+  practiceState.firedCues = new Set(["beep-0", "beep-1", "beep-2"]);
+  for (let i = 0; i < targetIdx; i++) {
+    practiceState.firedCues.add("item-start-" + i);
+    practiceState.firedCues.add("item-half-" + i);
+  }
+  practiceState.lastRenderedKey = "";
+
+  if (practiceState.paused) {
+    practiceState.pausedElapsedMs = targetStartMs;
+    practiceState.startPerfMs = performance.now() - targetStartMs;
+    renderPracticeActiveItem(practiceState.schedule[targetIdx], "dream");
+    $("practiceProgressFill").style.width = ((targetStartMs / practiceState.totalMs) * 100).toFixed(2) + "%";
+    $("practiceTimeRemaining").textContent = formatClockMmSs(practiceState.totalMs - targetStartMs);
+  } else {
+    practiceState.startPerfMs = performance.now() - targetStartMs;
+    tickPracticeSession();
+  }
+}
+
+function stopPracticeSession() {
+  practiceState.running = false;
+  practiceState.paused = false;
+  practiceState.completed = false;
+  practiceState.lastRenderedKey = "";
+  clearPracticeTimers();
+  releasePracticeWakeLock();
+  if ($("practiceStageOverlay")) $("practiceStageOverlay").hidden = true;
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && practiceState.running && !practiceState.paused) {
+    requestPracticeWakeLock();
+  }
+});
 
 function wireEvents() {
   // The tabs are plain <a href> links and navigate to their own URLs.
@@ -1655,6 +2540,31 @@ function wireEvents() {
   $("addHealingBtn").addEventListener("click", () => openHealingEditModal(null));
   $("closeHealingEditBtn").addEventListener("click", closeHealingEditModal);
   $("healingEditCancelBtn").addEventListener("click", closeHealingEditModal);
+  $("healingDreamPhotoInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) handlePhotoFilePick("dream", file);
+  });
+  $("healingOutcomePhotoInput").addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    if (file) handlePhotoFilePick("outcome", file);
+  });
+  $("removeDreamPhotoBtn").addEventListener("click", () => {
+    if (editPhotoDraft.dream.previewUrl) {
+      try { URL.revokeObjectURL(editPhotoDraft.dream.previewUrl); } catch { /* ignore */ }
+    }
+    editPhotoDraft.dream = { blob: null, contentType: "", remove: true, previewUrl: "" };
+    $("healingDreamPhotoInput").value = "";
+    renderEditPhotoSlot("dream", "", "Will remove on Save", false);
+  });
+  $("removeOutcomePhotoBtn").addEventListener("click", () => {
+    if (editPhotoDraft.outcome.previewUrl) {
+      try { URL.revokeObjectURL(editPhotoDraft.outcome.previewUrl); } catch { /* ignore */ }
+    }
+    editPhotoDraft.outcome = { blob: null, contentType: "", remove: true, previewUrl: "" };
+    $("healingOutcomePhotoInput").value = "";
+    renderEditPhotoSlot("outcome", "", "Will remove on Save", false);
+  });
+
   $("healingEditForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const editId = $("healingEditId").value;
@@ -1664,27 +2574,78 @@ function wireEvents() {
       title: $("healingTitleInput").value.trim(),
       dream: $("healingDreamInput").value.trim(),
       outcome: $("healingOutcomeInput").value.trim(),
-      imageUrl: $("healingImageInput").value.trim(),
     };
     const res = editId
       ? await apiRequest(`/api/healing/${editId}`, { method: "PUT", body: JSON.stringify(payload) })
       : await apiRequest("/api/healing", { method: "POST", body: JSON.stringify(payload) });
-    $("healingEditSubmitBtn").disabled = false;
     if (!res.ok) {
+      $("healingEditSubmitBtn").disabled = false;
       $("healingEditMsg").textContent = res.data.error || "Could not save item.";
       return;
     }
-    if (editId) {
-      const idx = state.healing.findIndex((it) => it.id === editId);
-      if (idx !== -1) state.healing[idx] = res.data.item;
-      showToast("Item updated");
-    } else {
-      state.healing = res.data.items || [...state.healing, res.data.item];
-      showToast("Item added");
+
+    let savedItem = res.data.item;
+    if (!editId) {
+      state.healing = res.data.items || [...state.healing, savedItem];
     }
+
+    // Upload or delete Dream / Outcome photos
+    for (const slot of ["dream", "outcome"]) {
+      const draft = editPhotoDraft[slot];
+      if (draft.blob) {
+        $("healingEditMsg").textContent = `Uploading ${slot} photo…`;
+        const upRes = await uploadHealingPhoto(savedItem.id, slot, draft.blob, draft.contentType);
+        if (!upRes.ok) {
+          $("healingEditSubmitBtn").disabled = false;
+          $("healingEditMsg").textContent = upRes.error;
+          return;
+        }
+        if (upRes.data?.item) savedItem = upRes.data.item;
+      } else if (draft.remove) {
+        const delRes = await deleteHealingPhoto(savedItem.id, slot);
+        if (delRes.ok && delRes.data?.item) savedItem = delRes.data.item;
+      }
+    }
+
+    $("healingEditSubmitBtn").disabled = false;
+    const idx = state.healing.findIndex((it) => it.id === savedItem.id);
+    if (idx !== -1) state.healing[idx] = savedItem;
+    showToast(editId ? "Item updated" : "Item added");
     closeHealingEditModal();
     renderHealing();
   });
+
+  // Save for offline buttons
+  $("healingOfflineBtn").addEventListener("click", () => {
+    saveAllForOffline(null, $("healingOfflineBtn"));
+  });
+  $("practiceOfflineBtn").addEventListener("click", () => {
+    saveAllForOffline($("practiceOfflineStatus"), $("practiceOfflineBtn"));
+  });
+
+  // Practice setup & stage controls
+  for (const btn of document.querySelectorAll("#practicePresetGrid .preset-btn")) {
+    btn.addEventListener("click", () => {
+      practiceState.preset = btn.dataset.preset || "hour";
+      for (const b of document.querySelectorAll("#practicePresetGrid .preset-btn")) {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", String(active));
+      }
+      $("practiceCustomRow").hidden = practiceState.preset !== "custom";
+      updatePracticeSetupSummary();
+    });
+  }
+  $("practiceCustomMin").addEventListener("input", updatePracticeSetupSummary);
+  $("practiceCustomSec").addEventListener("input", updatePracticeSetupSummary);
+  $("practiceSpeedUpToggle").addEventListener("change", updatePracticeSetupSummary);
+  $("practiceStartBtn").addEventListener("click", startPracticeSession);
+  $("practicePauseBtn").addEventListener("click", togglePracticePause);
+  $("practiceBackBtn").addEventListener("click", () => jumpPracticeItem(-1));
+  $("practiceSkipBtn").addEventListener("click", () => jumpPracticeItem(1));
+  $("practiceStopBtn").addEventListener("click", stopPracticeSession);
+  $("practiceDoneBtn").addEventListener("click", stopPracticeSession);
+  $("practiceAgainBtn").addEventListener("click", startPracticeSession);
 
   $("healingTrashMenuBtn").addEventListener("click", () => {
     $("menuPanel").hidden = true;
@@ -1717,6 +2678,7 @@ function wireEvents() {
       state.bookmarks = state.bookmarks.filter((b) => b.id !== id);
       renderBookmarks();
     } else if (type === "healing-purge") {
+      deleteCachedHealingPhotos(id).catch(() => {});
       state.healingTrash = res.data.trash || state.healingTrash.filter((it) => it.id !== id);
       renderHealingTrash();
       showToast("Deleted forever");
