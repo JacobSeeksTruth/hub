@@ -1127,6 +1127,276 @@ function closeConfirm() {
 }
 
 // ---------- Event Wiring ----------
+
+// ---------- Jacob's Healing (Rapid Cycling Tracker) ----------
+function updateHealingTrashBadge() {
+  const badge = $("healingTrashBadge");
+  if (!badge) return;
+  const count = state.healingTrash.length;
+  badge.textContent = String(count);
+  badge.hidden = count === 0;
+}
+
+function setHealingView(viewName) {
+  const v = viewName === "quick-list" ? "quick-list" : viewName === "instructions" ? "instructions" : "healing-hands";
+  state.healingView = v;
+  $("healingViewSelect").value = v;
+  $("healingHandsView").hidden = v !== "healing-hands";
+  $("healingQuickView").hidden = v !== "quick-list";
+  $("healingInstructionsView").hidden = v !== "instructions";
+  $("healingListMeta").hidden = v === "instructions";
+  $("addHealingBtn").hidden = v === "instructions";
+}
+
+function isSafeImageUrl(u) {
+  if (!u || typeof u !== "string") return false;
+  try {
+    const parsed = new URL(u);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+async function reorderHealing(orderedIds) {
+  const byId = new Map(state.healing.map((item) => [item.id, item]));
+  state.healing = orderedIds.map((id, idx) => {
+    const item = byId.get(id);
+    if (item) item.sortOrder = idx + 1;
+    return item;
+  }).filter(Boolean);
+  renderHealing();
+  const res = await apiRequest("/api/healing/reorder", {
+    method: "POST",
+    body: JSON.stringify({ ids: orderedIds }),
+  });
+  if (res.ok) {
+    showToast("Order saved");
+  } else {
+    showToast("Could not save order.");
+  }
+}
+
+function openHealingEditModal(item = null, slotNumber = null) {
+  $("healingEditMsg").textContent = "";
+  if (item) {
+    $("healingEditId").value = item.id;
+    $("healingEditHeading").textContent = slotNumber ? `Update #${slotNumber}` : "Update Dream Item";
+    $("healingTitleInput").value = item.title || "";
+    $("healingDreamInput").value = item.dream || "";
+    $("healingOutcomeInput").value = item.outcome || "";
+    $("healingImageInput").value = item.imageUrl || "";
+    $("healingEditSubmitBtn").textContent = "Save Changes";
+  } else {
+    if (state.healing.length >= HEALING_MAX_ITEMS) {
+      showToast(`Maximum ${HEALING_MAX_ITEMS} items reached.`);
+      return;
+    }
+    $("healingEditId").value = "";
+    $("healingEditHeading").textContent = `Add Item #${state.healing.length + 1}`;
+    $("healingEditForm").reset();
+    $("healingEditSubmitBtn").textContent = "Add Item";
+  }
+  $("healingEditOverlay").hidden = false;
+  setTimeout(() => $("healingTitleInput").focus(), 40);
+}
+
+function closeHealingEditModal() {
+  $("healingEditOverlay").hidden = true;
+  $("healingEditMsg").textContent = "";
+}
+
+async function trashHealingItem(id) {
+  const res = await apiRequest(`/api/healing/${id}/trash`, { method: "POST" });
+  if (!res.ok) {
+    showToast(res.data.error || "Could not move item to Trash.");
+    return;
+  }
+  state.healing = res.data.items || [];
+  state.healingTrash = res.data.trash || [];
+  renderHealing();
+  showToast("Moved to Trash — restore from ☰ menu");
+}
+
+function openHealingTrashModal() {
+  renderHealingTrash();
+  $("healingTrashOverlay").hidden = false;
+}
+
+function closeHealingTrashModal() {
+  $("healingTrashOverlay").hidden = true;
+}
+
+function renderHealingTrash() {
+  updateHealingTrashBadge();
+  const listEl = $("healingTrashList");
+  listEl.textContent = "";
+  const isEmpty = state.healingTrash.length === 0;
+  $("healingTrashEmpty").hidden = !isEmpty;
+
+  for (const item of state.healingTrash) {
+    const li = el("li", { class: "trash-item", dataset: { id: item.id } });
+    const title = item.title || "(Untitled slot)";
+    li.appendChild(el("div", { class: "trash-item-title" }, title));
+
+    const parts = [];
+    if (item.dream) parts.push("Dream: " + item.dream);
+    if (item.outcome) parts.push("Outcome: " + item.outcome);
+    if (item.deletedAt) parts.push("Deleted: " + formatChicagoTime(item.deletedAt));
+    if (parts.length > 0) {
+      li.appendChild(el("div", { class: "trash-item-snippet" }, parts.join("\n")));
+    }
+
+    const row = el("div", { class: "btn-row" });
+    row.appendChild(el("button", {
+      type: "button",
+      class: "btn btn-primary btn-sm",
+      onclick: async () => {
+        const res = await apiRequest(`/api/healing/${item.id}/restore`, { method: "POST" });
+        if (!res.ok) {
+          showToast(res.data.error || "Could not restore item.");
+          return;
+        }
+        state.healing = res.data.items || [];
+        state.healingTrash = res.data.trash || [];
+        renderHealing();
+        renderHealingTrash();
+        showToast("Restored to end of list");
+      },
+    }, "Restore"));
+
+    row.appendChild(el("button", {
+      type: "button",
+      class: "btn btn-danger-ghost btn-sm",
+      onclick: () => {
+        state.pendingDelete = { type: "healing-purge", id: item.id, title };
+        $("confirmTitle").textContent = "Delete Forever?";
+        $("confirmText").textContent = `Permanently delete "${title}"? This cannot be undone.`;
+        $("confirmDeleteBtn").textContent = "Delete Forever";
+        $("confirmOverlay").hidden = false;
+      },
+    }, "Delete Forever"));
+
+    li.appendChild(row);
+    listEl.appendChild(li);
+  }
+}
+
+function renderHealing() {
+  updateHealingTrashBadge();
+  const total = state.healing.length;
+  const filled = state.healing.filter((it) => it.title || it.dream || it.outcome).length;
+  $("healingCountLabel").textContent = `${total} slots (${filled} filled) · Max ${HEALING_MAX_ITEMS}`;
+  $("addHealingBtn").disabled = total >= HEALING_MAX_ITEMS;
+
+  // 1. Render Healing Hands (main list)
+  const handsList = $("healingHandsList");
+  handsList.textContent = "";
+
+  state.healing.forEach((item, idx) => {
+    const num = idx + 1;
+    const isEmpty = !item.title && !item.dream && !item.outcome && !item.imageUrl;
+    const li = el("li", {
+      class: "item-card healing-card" + (isEmpty ? " empty-slot" : ""),
+      dataset: { id: item.id },
+    });
+
+    const handle = el("button", {
+      type: "button",
+      class: "drag-handle",
+      "aria-label": `Drag to reorder item ${num}`,
+      title: "Drag to reorder",
+    }, "⋮⋮");
+    attachDragHandle(handle, handsList, item.id, true, reorderHealing);
+    li.appendChild(handle);
+
+    const body = el("div", { class: "healing-card-body" });
+    const heading = el("h3", { class: "healing-card-heading" });
+    heading.appendChild(el("span", { class: "healing-num-badge" }, `#${num} - `));
+    if (item.title) {
+      heading.appendChild(document.createTextNode(item.title));
+    } else {
+      heading.appendChild(el("span", { class: "healing-empty-hint" }, "(Empty slot — tap Update to fill)"));
+    }
+    body.appendChild(heading);
+
+    const dreamBlock = el("div", { class: "healing-field-block" });
+    dreamBlock.appendChild(el("div", { class: "healing-field-label" }, "Dream:"));
+    dreamBlock.appendChild(el("div", { class: "healing-field-text" + (item.dream ? "" : " is-empty") }, item.dream || "Not set yet"));
+    body.appendChild(dreamBlock);
+
+    const outcomeBlock = el("div", { class: "healing-field-block" });
+    outcomeBlock.appendChild(el("div", { class: "healing-field-label" }, "Outcome:"));
+    outcomeBlock.appendChild(el("div", { class: "healing-field-text" + (item.outcome ? "" : " is-empty") }, item.outcome || "Not set yet"));
+    body.appendChild(outcomeBlock);
+
+    const imgBox = el("div", { class: "healing-image-box" });
+    if (isSafeImageUrl(item.imageUrl)) {
+      const img = el("img", { src: item.imageUrl, alt: item.title || `Dream ${num}`, loading: "lazy" });
+      img.addEventListener("error", () => {
+        imgBox.textContent = "Image preview unavailable (Image uploads coming soon)";
+      });
+      imgBox.appendChild(img);
+    } else {
+      imgBox.textContent = "Image area — Coming soon";
+    }
+    body.appendChild(imgBox);
+
+    const actions = el("div", { class: "healing-card-actions" });
+    actions.appendChild(el("button", {
+      type: "button",
+      class: "btn btn-primary btn-sm",
+      onclick: () => openHealingEditModal(item, num),
+    }, "Update"));
+    actions.appendChild(el("button", {
+      type: "button",
+      class: "btn btn-danger-ghost btn-sm",
+      onclick: () => trashHealingItem(item.id),
+    }, "Delete"));
+    body.appendChild(actions);
+
+    li.appendChild(body);
+    handsList.appendChild(li);
+  });
+
+  // 2. Render Quick List (compact titles only, drag-reorderable)
+  const quickList = $("healingQuickList");
+  quickList.textContent = "";
+
+  state.healing.forEach((item, idx) => {
+    const num = idx + 1;
+    const isEmpty = !item.title && !item.dream && !item.outcome;
+    const li = el("li", {
+      class: "item-card quick-item-row" + (isEmpty ? " empty-slot" : ""),
+      dataset: { id: item.id },
+    });
+
+    const handle = el("button", {
+      type: "button",
+      class: "drag-handle",
+      "aria-label": `Drag to reorder item ${num}`,
+      title: "Drag to reorder",
+    }, "⋮⋮");
+    attachDragHandle(handle, quickList, item.id, true, reorderHealing);
+    li.appendChild(handle);
+
+    const titleBtn = el("button", {
+      type: "button",
+      class: "quick-item-title",
+      onclick: () => openHealingEditModal(item, num),
+    });
+    titleBtn.appendChild(el("span", { class: "healing-num-badge" }, `#${num} - `));
+    if (item.title) {
+      titleBtn.appendChild(document.createTextNode(item.title));
+    } else {
+      titleBtn.appendChild(el("span", { class: "healing-empty-hint" }, "(Empty slot)"));
+    }
+    li.appendChild(titleBtn);
+
+    quickList.appendChild(li);
+  });
+}
+
 function wireEvents() {
   $("tabBookmarksBtn").addEventListener("click", () => setActiveTab("bookmarks", true));
   $("tabNotesBtn").addEventListener("click", () => setActiveTab("notes", true));
