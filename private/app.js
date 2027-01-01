@@ -246,6 +246,7 @@ function setActiveTab(tabName, updateUrl = true) {
   $("bookmarksPanel").hidden = !isBm;
   $("notesPanel").hidden = !isNotes;
   $("healingPanel").hidden = !isHealing;
+  if (!isHealing) pauseArchiveRecordings();
   updateThemeColorMeta();
 
   if (updateUrl && !location.hash.startsWith("#bookmark/") && !location.hash.startsWith("#note/")) {
@@ -297,6 +298,7 @@ function showOfflineState() {
 }
 
 function clearPrivateContent() {
+  pauseArchiveRecordings();
   state.bookmarks = [];
   state.notes = [];
   state.healing = [];
@@ -1169,6 +1171,18 @@ function updateHealingTrashBadge() {
   badge.hidden = count === 0;
 }
 
+function pauseArchiveRecordings(except = null) {
+  for (const audio of document.querySelectorAll(".practice-recording-audio")) {
+    if (audio !== except && !audio.paused) audio.pause();
+  }
+}
+
+document.addEventListener("play", (e) => {
+  if (e.target instanceof HTMLAudioElement && e.target.classList.contains("practice-recording-audio")) {
+    pauseArchiveRecordings(e.target);
+  }
+}, true);
+
 function setHealingView(viewName) {
   const v = viewName === "quick-list" ? "quick-list"
     : viewName === "instructions" ? "instructions"
@@ -1183,6 +1197,7 @@ function setHealingView(viewName) {
   const hideMeta = v === "instructions" || v === "practice";
   $("healingListMeta").hidden = hideMeta;
   $("addHealingBtn").hidden = hideMeta;
+  if (v !== "practice") pauseArchiveRecordings();
   if (v === "practice") updatePracticeSetupSummary();
 }
 
@@ -2212,6 +2227,7 @@ async function startPracticeSession() {
     showToast("Add at least one item in Healing Hands first.");
     return;
   }
+  pauseArchiveRecordings();
   // Unlock Web Audio synchronously within user gesture before awaiting
   const audioPrep = ensurePracticeAudioReady();
 
