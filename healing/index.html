@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Healing – Jacob’s Hub</title>
+  <meta name="theme-color" content="#5B21B6" id="themeColorMeta">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../private/style.css">
+</head>
+<body data-tab="healing">
+  <header class="hero">
+    <div class="hero-top">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">&#10022;</span>
+        <span>Jacob Seeks Truth <span class="dot">&middot;</span> <span id="brandSection">Healing</span></span>
+      </div>
+      <div class="menu-wrap">
+        <button id="menuBtn" class="menu-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="menuPanel">
+          <span></span><span></span><span></span>
+        </button>
+        <nav id="menuPanel" class="menu-panel" aria-label="Site menu" hidden>
+          <div class="menu-head">
+            <span class="menu-title">Menu</span>
+            <button id="menuCloseBtn" class="menu-close" type="button" aria-label="Close menu">&times;</button>
+          </div>
+          <div class="menu-theme-row">
+            <span class="menu-theme-label">Light / Night Mode</span>
+            <button id="themeToggleBtn" class="theme-toggle" type="button" aria-label="Switch between light and night mode">
+              <span class="tt-icon" aria-hidden="true">&#9790;</span>
+              <span class="tt-label">Night</span>
+            </button>
+          </div>
+          <button id="healingTrashMenuBtn" class="menu-item" type="button" hidden>
+            <span class="mi-icon" aria-hidden="true">&#128465;</span>
+            <span>Healing Trash</span>
+            <span id="healingTrashBadge" class="trash-badge" hidden>0</span>
+          </button>
+          <button id="lockMenuBtn" class="menu-item menu-danger" type="button" hidden>
+            <span class="mi-icon" aria-hidden="true">&#128274;</span> Lock Now
+          </button>
+          <div class="menu-sep"></div>
+          <div class="menu-label">Jacob’s Apps</div>
+          <a href="../" class="menu-item"><span class="mi-icon" aria-hidden="true">&#10022;</span> Jacob’s Hub</a>
+          <a href="https://jacobseekstruth.github.io/jacobs-checklist/" class="menu-item"><span class="mi-icon" aria-hidden="true">&#9745;</span> Book Checklist</a>
+          <a href="https://jacobseekstruth.github.io/jacobs-bsg-app/book-finder/" class="menu-item"><span class="mi-icon" aria-hidden="true">&#128269;</span> 10 Second Book Finder</a>
+          <a href="https://jacobseekstruth.github.io/jacobs-bsg-app/" class="menu-item"><span class="mi-icon" aria-hidden="true">&#128214;</span> Bible Study Guide</a>
+        </nav>
+      </div>
+    </div>
+
+    <div class="hero-body">
+      <h1 id="heroTitle" class="hero-title">Jacob’s Healing</h1>
+      <p id="heroSub" class="hero-sub">Rapid-cycling visualization tracker for your 20+ dream desires and outcomes.</p>
+    </div>
+
+    <div class="tab-bar" role="tablist" aria-label="Sections">
+      <button id="tabBookmarksBtn" class="tab-btn" type="button" role="tab" aria-selected="false" data-target="bookmarks">
+        &#128278; Bookmarks
+      </button>
+      <button id="tabNotesBtn" class="tab-btn" type="button" role="tab" aria-selected="false" data-target="notes">
+        &#128221; Notes
+      </button>
+      <button id="tabHealingBtn" class="tab-btn active" type="button" role="tab" aria-selected="true" data-target="healing">
+        &#10024; Healing
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Backend offline / not deployed notice -->
+    <section id="offlineBanner" class="card offline-card" hidden>
+      <div class="offline-icon" aria-hidden="true">&#9729;</div>
+      <h2 class="card-title">Private Storage Not Connected Yet</h2>
+      <p class="muted-copy">
+        Your private hub is ready, and it will connect once your Cloudflare Worker backend is reachable.
+        Nothing is stored publicly on GitHub.
+      </p>
+      <div class="btn-row">
+        <button id="retryConnBtn" class="btn btn-primary" type="button">Retry Connection</button>
+      </div>
+    </section>
+
+    <!-- Unlock Gate -->
+    <section id="lockGate" class="card lock-card" hidden>
+      <div class="lock-icon" aria-hidden="true">&#128274;</div>
+      <h2 class="card-title">Private Access</h2>
+      <p class="muted-copy">Enter your passcode to unlock Bookmarks, Notes, and Healing.</p>
+      <form id="unlockForm" class="unlock-form" autocomplete="off">
+        <label class="sr-only" for="unlockCodeInput">Passcode</label>
+        <input id="unlockCodeInput" class="input code-input" type="password" inputmode="numeric" maxlength="16" placeholder="Enter passcode" autocomplete="off" required>
+        <button id="unlockSubmitBtn" class="btn btn-primary" type="submit">Unlock</button>
+      </form>
+      <p id="unlockMsg" class="form-msg" role="alert" aria-live="polite"></p>
+    </section>
+
+    <!-- Unlocked Workspace -->
+    <div id="appShell" hidden>
+      <!-- BOOKMARKS PANEL -->
+      <section id="bookmarksPanel" aria-label="Bookmarks" hidden>
+        <div class="action-bar">
+          <button id="toggleQuickSaveBtn" class="btn btn-primary" type="button">+ Quick Save</button>
+          <button id="toggleBookmarkletBtn" class="btn btn-secondary" type="button">&#128279; Bookmarklet</button>
+        </div>
+
+        <section id="quickSaveCard" class="card drawer-card" hidden>
+          <div class="drawer-head">
+            <h2 class="card-title">Quick Save (Phone &amp; Desktop)</h2>
+            <button id="closeQuickSaveBtn" class="icon-close" type="button" aria-label="Close Quick Save">&times;</button>
+          </div>
+          <form id="quickSaveForm" class="stack-form">
+            <div class="field">
+              <label for="qsTitle">Title</label>
+              <input id="qsTitle" class="input" type="text" maxlength="300" placeholder="Give this save a clear title" required>
+            </div>
+            <div class="field">
+              <label for="qsUrl">Link (optional)</label>
+              <input id="qsUrl" class="input" type="url" maxlength="2048" placeholder="https://...">
+            </div>
+            <div class="field">
+              <label for="qsLabels">Labels (comma-separated)</label>
+              <input id="qsLabels" class="input" type="text" placeholder="e.g. Research, Bible, History">
+              <div id="qsLabelSuggestions" class="chip-suggest"></div>
+            </div>
+            <div class="field">
+              <label for="qsContent">Saved Text</label>
+              <textarea id="qsContent" class="input textarea" rows="5" placeholder="Paste the text or answer you want to keep forever..."></textarea>
+            </div>
+            <div class="field">
+              <label for="qsNote">Personal Note (optional)</label>
+              <textarea id="qsNote" class="input textarea" rows="2" placeholder="Why this matters or where you want to use it..."></textarea>
+            </div>
+            <div class="btn-row">
+              <button id="qsSubmitBtn" class="btn btn-primary" type="submit">Save Bookmark</button>
+              <button id="qsCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+            </div>
+            <p id="qsMsg" class="form-msg" role="alert"></p>
+          </form>
+        </section>
+
+        <section id="bookmarkletCard" class="card drawer-card" hidden>
+          <div class="drawer-head">
+            <h2 class="card-title">Save From Any Browser (Bookmarklet)</h2>
+            <button id="closeBookmarkletBtn" class="icon-close" type="button" aria-label="Close Bookmarklet Help">&times;</button>
+          </div>
+          <p class="muted-copy">
+            Use this on any computer — even when you’re not signed in. Your passcode is <strong>never</strong> inside the code; you type your 4-digit save code each time.
+          </p>
+          <div class="btn-row">
+            <button id="copyBookmarkletBtn" class="btn btn-primary" type="button">&#128203; Copy Bookmarklet Code</button>
+            <a id="dragBookmarkletLink" class="btn btn-secondary" href="#" title="Drag this button to your bookmarks bar">Drag to Bookmarks Bar: Save to Jacob’s</a>
+          </div>
+          <p id="copyBookmarkletMsg" class="form-msg ok" aria-live="polite"></p>
+          <ol class="steps-list">
+            <li>Tap <strong>Copy Bookmarklet Code</strong> above.</li>
+            <li>In Chrome, Edge, Firefox, or Safari, create a new bookmark (or right-click your Bookmarks Bar &rarr; <strong>Add Page</strong>).</li>
+            <li>Name it <strong>Save to Jacob’s</strong>.</li>
+            <li>In the <strong>URL / Address</strong> box, paste the copied code and save.</li>
+            <li>Whenever you find something useful on Google or any website, highlight what you want and click <strong>Save to Jacob’s</strong>.</li>
+          </ol>
+        </section>
+
+        <div class="controls-bar">
+          <input id="bmSearchInput" class="input search-input" type="search" placeholder="Search bookmarks, text, labels..." aria-label="Search bookmarks">
+          <select id="bmSortSelect" class="input sort-select" aria-label="Sort bookmarks">
+            <option value="order">Sort: My order</option>
+            <option value="newest">Sort: Newest</option>
+            <option value="oldest">Sort: Oldest</option>
+            <option value="az">Sort: A–Z</option>
+          </select>
+        </div>
+
+        <div id="bmFilterRow" class="filter-row" aria-label="Filter bookmarks"></div>
+
+        <div class="list-meta">
+          <span id="bmCountLabel">0 bookmarks</span>
+          <span id="bmDragHint" class="drag-hint">Drag &#8942;&#8942; to reorder</span>
+        </div>
+
+        <ul id="bmList" class="item-list" aria-label="Saved bookmarks"></ul>
+        <div id="bmEmpty" class="empty-state" hidden>No bookmarks match right now. Tap <strong>+ Quick Save</strong> or use your bookmarklet to add one.</div>
+      </section>
+
+      <!-- NOTES PANEL -->
+      <section id="notesPanel" aria-label="Notes" hidden>
+        <div class="action-bar">
+          <button id="newNoteBtn" class="btn btn-primary" type="button">+ New Note</button>
+        </div>
+
+        <section id="noteFormCard" class="card drawer-card" hidden>
+          <div class="drawer-head">
+            <h2 id="noteFormTitle" class="card-title">New Study Note</h2>
+            <button id="closeNoteFormBtn" class="icon-close" type="button" aria-label="Close Note Form">&times;</button>
+          </div>
+          <form id="noteForm" class="stack-form">
+            <input id="noteEditId" type="hidden">
+            <div class="field">
+              <label for="noteTitleInput">Title</label>
+              <input id="noteTitleInput" class="input" type="text" maxlength="300" placeholder="Study topic or title" required>
+            </div>
+            <div class="field">
+              <label for="noteCategoriesInput">Categories (comma-separated)</label>
+              <input id="noteCategoriesInput" class="input" type="text" placeholder="e.g. Gospel of John, Prayer, Prophecy">
+              <div id="noteCategorySuggestions" class="chip-suggest"></div>
+            </div>
+            <div class="field">
+              <label for="noteBodyInput">Note</label>
+              <textarea id="noteBodyInput" class="input textarea" rows="7" placeholder="Write your study notes here..." required></textarea>
+            </div>
+            <div class="btn-row">
+              <button id="noteSubmitBtn" class="btn btn-primary" type="submit">Save Note</button>
+              <button id="noteCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+            </div>
+            <p id="noteFormMsg" class="form-msg" role="alert"></p>
+          </form>
+        </section>
+
+        <div class="controls-bar">
+          <input id="noteSearchInput" class="input search-input" type="search" placeholder="Search notes &amp; categories..." aria-label="Search notes">
+          <select id="noteSortSelect" class="input sort-select" aria-label="Sort notes">
+            <option value="order">Sort: My order</option>
+            <option value="newest">Sort: Newest</option>
+            <option value="oldest">Sort: Oldest</option>
+            <option value="az">Sort: A–Z</option>
+          </select>
+        </div>
+
+        <div id="noteFilterRow" class="filter-row" aria-label="Filter notes"></div>
+
+        <div class="list-meta">
+          <span id="noteCountLabel">0 notes</span>
+          <span id="noteDragHint" class="drag-hint">Drag &#8942;&#8942; to reorder</span>
+        </div>
+
+        <ul id="noteList" class="item-list" aria-label="Study notes"></ul>
+        <div id="noteEmpty" class="empty-state" hidden>No notes yet. Tap <strong>+ New Note</strong> to start one.</div>
+      </section>
+
+      <!-- HEALING PANEL -->
+      <section id="healingPanel" aria-label="Jacob’s Healing">
+        <div class="healing-topbar">
+          <label class="sr-only" for="healingViewSelect">Healing Section</label>
+          <select id="healingViewSelect" class="input healing-view-select" aria-label="Healing section">
+            <option value="healing-hands">Healing Hands</option>
+            <option value="quick-list">Quick List</option>
+            <option value="instructions">Instructions</option>
+          </select>
+          <button id="addHealingBtn" class="btn btn-primary healing-add-btn" type="button">+ Add Item</button>
+        </div>
+
+        <div id="healingListMeta" class="list-meta">
+          <span id="healingCountLabel">20 slots (7 filled) &middot; Max 50</span>
+          <span class="drag-hint">Drag &#8942;&#8942; to reorder</span>
+        </div>
+
+        <!-- View 1: Healing Hands (Main List) -->
+        <div id="healingHandsView">
+          <ul id="healingHandsList" class="item-list" aria-label="Healing Hands dream list"></ul>
+        </div>
+
+        <!-- View 2: Quick List (Compact Titles) -->
+        <div id="healingQuickView" hidden>
+          <ul id="healingQuickList" class="item-list" aria-label="Quick List titles"></ul>
+        </div>
+
+        <!-- View 3: Instructions (Faithful layman's summary of Jacob's PDF) -->
+        <div id="healingInstructionsView" hidden>
+          <div class="instructions-stack">
+            <article class="inst-card">
+              <h3>The Big Idea: Rapid Image Cycling</h3>
+              <p>
+                This method is a skill you can build with practice. The core idea is to keep your busy, analytical mind occupied so the healing process can happen at a deeper, unconscious level.
+              </p>
+              <p>
+                Your list of 20 (or more) specific personal wishes keeps the ego busy so it does not get in the way. Think of the method more like a musical score than a guaranteed recipe: results vary from person to person, practice is ongoing, and strong physical sensations are neither required nor a reliable way to measure success.
+              </p>
+              <div class="inst-note">
+                <strong>Source note:</strong> Summarized in plain language from your <em>Healing Hands – Quick Image Cycling Summary</em> PDF, which notes Bengston’s observation that his mentor’s brain activity appeared to speed up rather than slow down during healing (the opposite of what people usually assume about meditation-like states), and that regular cycling may also support attention, optimism, and test performance over time.
+              </div>
+            </article>
+
+            <article class="inst-card">
+              <h3>Rules for Building Your Image List</h3>
+              <ul>
+                <li><strong>At least 20 specific wishes:</strong> List at least 20 things you do not currently have and genuinely want to have or experience. Twenty is the minimum—you can add more. Don’t worry about whether they seem realistic right now or how they might happen.</li>
+                <li><strong>Keep it concrete and personal:</strong> Make each item specific and detailed—physical objects, recognition or awards, emotional experiences, or clearing up physical or mental issues. Keep every item focused on what <em>you</em> personally want, not selfless or abstract goals.</li>
+                <li><strong>Mix big and everyday wishes:</strong> Include big long-shot goals alongside realistic near-term items (like a new computer) and pleasant surprises (like an unexpected promotion). Everyday items help the list feel believable and real.</li>
+                <li><strong>Get permission when another person is involved:</strong> If an item involves someone else, ask for their clear permission first. They don’t have to do the practice, but consent is a firm ethical rule. For those who cannot consent (young children, people in a coma, or animals), get permission from their primary caregivers.</li>
+                <li><strong>Picture the end result as already real:</strong> Visualize actually having or doing the thing—not the money or steps to get there (picture the condo itself, not a stack of cash; for a health goal, picture yourself doing the activity you want to do, not focusing on the problem).</li>
+                <li><strong>Immerse for 5+ minutes per image:</strong> Spend at least five minutes imagining each scene with all your senses so it feels real and sinks into memory. You can optionally give each image a one-word label.</li>
+                <li><strong>Treat every item equally &amp; update weekly:</strong> Give small and big items equal weight. Review and update your list at least once a week so it still reflects what you actually want.</li>
+                <li><strong>Remove fulfilled wishes right away:</strong> As soon as a wish comes true, take it off the list—leaving it on can signal an unconscious fear of losing it. Swap out anything you no longer want.</li>
+              </ul>
+            </article>
+
+            <article class="inst-card">
+              <h3>Guidelines for Cycling (7 Steps)</h3>
+              <ol>
+                <li><strong>Organize for memory (not a story):</strong> Put items in an order that helps you remember them—by category, alphabetical one-word labels, or groups of five—but do <em>not</em> connect them into one story.</li>
+                <li><strong>Go through one by one:</strong> Picture each item for a second or two, using your written list as a reminder.</li>
+                <li><strong>Memorize in any order:</strong> Practice until you can run through your items forward, backward, or in any order, then drop the memory aids so the images stay separate from each other.</li>
+                <li><strong>Build speed:</strong> Move from 1 image per second to 2 per second, speeding up until you can cycle through all 20 in a single second. Tapping your finger, using a stopwatch, metronome, or a gong/Tibetan sound-bowl timer can help.</li>
+                <li><strong>Let the images blur:</strong> At high speed, the images blur without emotion or sensory detail—like flipping a deck of cards, a continuous filmstrip loop, or swirling in a sideways figure-eight (infinity loop).</li>
+                <li><strong>Spot-check now and then:</strong> Let a single random image briefly surface occasionally to confirm you’re still cycling (the same image shouldn’t keep repeating). Once it feels automatic, cycle whenever you feel a strong emotion—positive or negative—using that feeling as fuel without trying to change or replace it.</li>
+                <li><strong>Hypercycle occasionally:</strong> To increase intensity, simply intend to go even faster, then step back and let it run on its own.</li>
+              </ol>
+            </article>
+
+            <article class="inst-card">
+              <h3>Solo Practice &amp; Feeling Energy</h3>
+              <ol>
+                <li>Sit in a quiet, comfortable spot where you won’t be interrupted, with a clock that has a second hand in view.</li>
+                <li>Slow your breath for 5 to 10 minutes: breathe in for 4 counts, hold for 4, breathe out for 4 (over time you can extend to 6 or 8).</li>
+                <li>Begin cycling slowly, then gradually speed up using the second hand as a guide. If your mind wanders, gently return without criticizing yourself. Use boredom, frustration, or impatience as extra fuel.</li>
+                <li>Alternate between slowing down and accelerating into hypercycling, gradually extending your total practice time.</li>
+              </ol>
+              <div class="inst-note">
+                <strong>Feeling energy between your hands:</strong> Hold your palms roughly an inch apart. Slowly move them farther apart, then closer together. Many people notice a gentle magnetic-like pull or sensation as the palms get closer, though it can take practice to notice.
+              </div>
+            </article>
+
+            <article class="inst-card">
+              <h3>Partner Practice (Overview)</h3>
+              <p>
+                Two people face each other and explore the space between their hands. The person receiving treatment sits while the healer senses the field and places hands around the neck/shoulders for an extended period while both cycle, aiming for focused detachment and sensing a circuit of energy through the person and back.
+              </p>
+              <p>
+                Hands may move to other areas (such as the solar plexus, abdomen, or hot spots on the body). Sensations like heat, tingling, or vibration are common but not required for the practice to work. Afterward, partners switch roles and compare notes.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Reference View (Bookmarks & Notes Reader) -->
+  <div id="readerOverlay" class="modal-overlay reader-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="readerTitle">
+    <div class="reader-sheet">
+      <div class="reader-topbar">
+        <button id="readerBackBtn" class="btn btn-ghost btn-sm" type="button">&larr; Back</button>
+        <div class="reader-actions">
+          <button id="readerStarBtn" class="btn btn-ghost btn-sm" type="button" aria-label="Toggle star">&#9734;</button>
+          <button id="readerEditBtn" class="btn btn-ghost btn-sm" type="button">Edit</button>
+          <button id="readerDeleteBtn" class="btn btn-danger-ghost btn-sm" type="button">Delete</button>
+        </div>
+      </div>
+      <article class="reader-article">
+        <h2 id="readerTitle" class="reader-title"></h2>
+        <div id="readerMeta" class="reader-meta"></div>
+        <div id="readerTags" class="tag-list"></div>
+        <div id="readerLinkWrap" class="reader-link-wrap" hidden>
+          <a id="readerLinkBtn" class="btn btn-primary" href="#" target="_blank" rel="noopener noreferrer">Link &#8599;</a>
+          <span id="readerUrlHint" class="reader-url-hint"></span>
+        </div>
+        <div id="readerNoteBox" class="reader-note-box" hidden>
+          <div class="reader-note-label">Personal Note</div>
+          <div id="readerNoteText" class="reader-note-text"></div>
+        </div>
+        <div id="readerBody" class="reader-body"></div>
+      </article>
+    </div>
+  </div>
+
+  <!-- Edit Bookmark Modal -->
+  <div id="editBmOverlay" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="editBmHeading">
+    <div class="modal-box">
+      <div class="drawer-head">
+        <h2 id="editBmHeading" class="card-title">Edit Bookmark</h2>
+        <button id="closeEditBmBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="editBmForm" class="stack-form">
+        <input id="editBmId" type="hidden">
+        <div class="field">
+          <label for="editBmTitle">Title</label>
+          <input id="editBmTitle" class="input" type="text" maxlength="300" required>
+        </div>
+        <div class="field">
+          <label for="editBmUrl">Link</label>
+          <input id="editBmUrl" class="input" type="url" maxlength="2048" placeholder="https://...">
+        </div>
+        <div class="field">
+          <label for="editBmLabels">Labels (comma-separated)</label>
+          <input id="editBmLabels" class="input" type="text">
+        </div>
+        <div class="field">
+          <label for="editBmNote">Personal Note</label>
+          <textarea id="editBmNote" class="input textarea" rows="2"></textarea>
+        </div>
+        <div class="field">
+          <label for="editBmContent">Saved Text</label>
+          <textarea id="editBmContent" class="input textarea" rows="6"></textarea>
+        </div>
+        <div class="btn-row">
+          <button id="editBmSubmitBtn" class="btn btn-primary" type="submit">Save Changes</button>
+          <button id="editBmCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+        </div>
+        <p id="editBmMsg" class="form-msg" role="alert"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Update / Add Healing Item Modal -->
+  <div id="healingEditOverlay" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="healingEditHeading">
+    <div class="modal-box">
+      <div class="drawer-head">
+        <h2 id="healingEditHeading" class="card-title">Update Dream Item</h2>
+        <button id="closeHealingEditBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <form id="healingEditForm" class="stack-form">
+        <input id="healingEditId" type="hidden">
+        <div class="field">
+          <label for="healingTitleInput">Title</label>
+          <input id="healingTitleInput" class="input" type="text" maxlength="300" placeholder="e.g. Move to California">
+        </div>
+        <div class="field">
+          <label for="healingDreamInput">Dream</label>
+          <textarea id="healingDreamInput" class="input textarea" rows="3" maxlength="4000" placeholder="The dream image you visualize..."></textarea>
+        </div>
+        <div class="field">
+          <label for="healingOutcomeInput">Outcome</label>
+          <textarea id="healingOutcomeInput" class="input textarea" rows="3" maxlength="4000" placeholder="The fulfilled outcome image..."></textarea>
+        </div>
+        <div class="field">
+          <label for="healingImageInput">Image (Coming soon)</label>
+          <input id="healingImageInput" class="input" type="url" maxlength="2048" placeholder="Image URL (optional placeholder — full image uploads coming soon)">
+          <div class="field-hint">Image upload &amp; gallery features are coming soon. You can paste a direct image URL for now or leave blank.</div>
+        </div>
+        <div class="btn-row">
+          <button id="healingEditSubmitBtn" class="btn btn-primary" type="submit">Save</button>
+          <button id="healingEditCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+        </div>
+        <p id="healingEditMsg" class="form-msg" role="alert"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- Healing Trash Modal -->
+  <div id="healingTrashOverlay" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="healingTrashHeading">
+    <div class="modal-box">
+      <div class="drawer-head">
+        <h2 id="healingTrashHeading" class="card-title">&#128465; Healing Trash</h2>
+        <button id="closeHealingTrashBtn" class="icon-close" type="button" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted-copy">Deleted items stay here until you restore them (to the end of your list) or delete them forever.</p>
+      <div id="healingTrashEmpty" class="empty-state" hidden>Trash is empty.</div>
+      <ul id="healingTrashList" class="trash-list" aria-label="Deleted healing items"></ul>
+      <div class="btn-row" style="margin-top: 14px;">
+        <button id="healingTrashDoneBtn" class="btn btn-ghost" type="button">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="confirmOverlay" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal-box confirm-box">
+      <h2 id="confirmTitle" class="card-title">Delete Item?</h2>
+      <p id="confirmText" class="muted-copy"></p>
+      <div class="btn-row">
+        <button id="confirmDeleteBtn" class="btn btn-danger" type="button">Delete</button>
+        <button id="confirmCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script>window.__INITIAL_TAB__ = "healing";</script>
+  <script src="../private/app.js"></script>
+</body>
+</html>
