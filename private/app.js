@@ -325,7 +325,9 @@ function clearPrivateContent() {
   }
   if (typeof stopPracticeSession === "function") stopPracticeSession();
   if (typeof revokeAllHealingPhotoUrls === "function") revokeAllHealingPhotoUrls();
-  for (const img of document.querySelectorAll("#healingPanel img, #healingEditOverlay img, #practiceStageOverlay img")) {
+  if (typeof clearCreateImagesReference === "function") clearCreateImagesReference();
+  if (typeof healingImagesExpanded !== "undefined") healingImagesExpanded.clear();
+  for (const img of document.querySelectorAll("#healingPanel img, #healingEditOverlay img, #practiceStageOverlay img, #healingCreateImagesView img")) {
     img.removeAttribute("src");
   }
 }
@@ -1187,6 +1189,7 @@ function setHealingView(viewName) {
   const v = viewName === "quick-list" ? "quick-list"
     : viewName === "instructions" ? "instructions"
     : viewName === "practice" ? "practice"
+    : viewName === "create-images" ? "create-images"
     : "healing-hands";
   state.healingView = v;
   $("healingViewSelect").value = v;
@@ -1194,11 +1197,15 @@ function setHealingView(viewName) {
   $("healingQuickView").hidden = v !== "quick-list";
   $("healingInstructionsView").hidden = v !== "instructions";
   $("healingPracticeView").hidden = v !== "practice";
-  const hideMeta = v === "instructions" || v === "practice";
+  $("healingCreateImagesView").hidden = v !== "create-images";
+  const hideMeta = v === "instructions" || v === "practice" || v === "create-images";
   $("healingListMeta").hidden = hideMeta;
   $("addHealingBtn").hidden = hideMeta;
+  $("healingOfflineHelper").hidden = hideMeta;
+  $("healingImageToggleRow").hidden = v !== "healing-hands";
   if (v !== "practice") pauseArchiveRecordings();
   if (v === "practice") updatePracticeSetupSummary();
+  if (v === "create-images") updateCreateImagesView();
 }
 
 function isSafeImageUrl(u) {
@@ -1719,7 +1726,8 @@ function renderHealing() {
 
     const body = el("div", { class: "healing-card-body" });
     const heading = el("h3", { class: "healing-card-heading" });
-    heading.appendChild(el("span", { class: "healing-num-badge" }, `#${num} - `));
+    heading.appendChild(makeHealingNumberButton(item, num));
+    heading.appendChild(document.createTextNode(" - "));
     if (item.title) {
       heading.appendChild(document.createTextNode(item.title));
     } else {
@@ -1737,40 +1745,7 @@ function renderHealing() {
     outcomeBlock.appendChild(el("div", { class: "healing-field-text" + (item.outcome ? "" : " is-empty") }, item.outcome || "Not set yet"));
     body.appendChild(outcomeBlock);
 
-    const photosStack = el("div", { class: "healing-photos-stack" });
-    for (const [slot, labelText, version] of [
-      ["dream", "Dream", item.dreamImageV],
-      ["outcome", "Outcome", item.outcomeImageV],
-    ]) {
-      const fig = el("figure", { class: "healing-photo-figure", dataset: { slot } });
-      const frame = el("div", { class: "healing-photo-frame" });
-      if (version) {
-        const loadingHint = el("div", { class: "healing-photo-empty" }, "Loading photo…");
-        frame.appendChild(loadingHint);
-        getHealingPhotoUrl(item.id, slot, version).then((objUrl) => {
-          if (!frame.isConnected) return;
-          frame.textContent = "";
-          if (objUrl) {
-            frame.appendChild(el("img", {
-              src: objUrl,
-              alt: `${item.title || "Item " + num} — ${labelText}`,
-              loading: "lazy",
-            }));
-          } else {
-            frame.appendChild(el("div", { class: "healing-photo-empty" }, `${labelText} photo unavailable`));
-          }
-        });
-      } else {
-        const emptyBox = el("div", { class: "healing-photo-empty" });
-        emptyBox.appendChild(el("span", { class: "healing-photo-empty-icon", "aria-hidden": "true" }, "🖼"));
-        emptyBox.appendChild(document.createTextNode(`No ${labelText} photo yet — tap Update to add`));
-        frame.appendChild(emptyBox);
-      }
-      fig.appendChild(frame);
-      fig.appendChild(el("figcaption", { class: "healing-photo-caption" }, labelText));
-      photosStack.appendChild(fig);
-    }
-    body.appendChild(photosStack);
+    body.appendChild(buildHealingImagesDropdown(item, num));
 
     const actions = el("div", { class: "healing-card-actions" });
     actions.appendChild(el("button", {
@@ -1778,6 +1753,14 @@ function renderHealing() {
       class: "btn btn-primary btn-sm",
       onclick: () => openHealingEditModal(item, num),
     }, "Update"));
+    actions.appendChild(el("button", {
+      type: "button",
+      class: "btn btn-ghost btn-sm",
+      onclick: () => {
+        if (!ciIsComplete(item)) { showToast("Fill in this item's Title, Dream and Outcome first."); return; }
+        openCreateImagesForItem(item.id);
+      },
+    }, "🎨 Create images"));
     actions.appendChild(el("button", {
       type: "button",
       class: "btn btn-danger-ghost btn-sm",
@@ -1815,7 +1798,7 @@ function renderHealing() {
       class: "quick-item-title",
       onclick: () => openHealingEditModal(item, num),
     });
-    titleBtn.appendChild(el("span", { class: "healing-num-badge" }, `#${num} - `));
+    li.appendChild(makeHealingNumberButton(item, num, "quick-num-btn"));
     if (item.title) {
       titleBtn.appendChild(document.createTextNode(item.title));
     } else {
@@ -1826,6 +1809,7 @@ function renderHealing() {
     quickList.appendChild(li);
   });
   if (typeof updatePracticeSetupSummary === "function") updatePracticeSetupSummary();
+  if (typeof updateCreateImagesView === "function" && state.healingView === "create-images") updateCreateImagesView();
 
 }
 
@@ -1856,6 +1840,10 @@ const practiceState = {
   backupTimerId: null,
   audioCtx: null,
   soundBuffers: new Map(),
+  soundDataUrls: new Map(),
+  htmlAudioPool: new Map(),
+  unlockAudioEl: null,
+  useHtmlAudio: false,
   wakeLock: null,
   lastRenderedKey: "",
 };
@@ -1943,7 +1931,7 @@ function updatePracticeSetupSummary() {
   if ($("practiceActiveSummary")) {
     $("practiceActiveSummary").textContent = active.length > 0
       ? `${active.length} active item${active.length === 1 ? "" : "s"} in your list order (empty slots skipped).`
-      : "Add at least one item in Healing Hands before starting Practice.";
+      : "Add at least one item in the Cycling List before starting Practice.";
   }
   if ($("practiceTotalDuration")) {
     $("practiceTotalDuration").textContent = active.length > 0 ? formatDurationHuman(totalMs) : "0s";
@@ -1956,29 +1944,65 @@ function updatePracticeSetupSummary() {
   }
 }
 
+// iOS/Safari unlock: must run synchronously inside the tap, before any await.
+const SILENT_WAV_URI = "data:audio/wav;base64,UklGRiQ4AQAABXQVZFZm10IBAAAAABAAEAgD4AAAB9AAACABAAZGF0YRAAAAABAQEBAQEBAQEBAQEBAQEBAQ==";
+
+function unlockPracticeAudioSync() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (AudioCtx) {
+    try {
+      if (!practiceState.audioCtx) {
+        practiceState.audioCtx = new AudioCtx();
+        practiceState.audioCtx.addEventListener("statechange", () => {
+          const st = practiceState.audioCtx.state;
+          if (st !== "running" && practiceState.running && !practiceState.paused) {
+            practiceState.audioCtx.resume().catch(() => {});
+          }
+        });
+      }
+      const ctx = practiceState.audioCtx;
+      if (ctx.state !== "running") {
+        try { ctx.resume(); } catch { /* ignore */ }
+      }
+      // A short silent buffer (not 1 sample) reliably unlocks iOS output.
+      const silent = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.05), ctx.sampleRate);
+      const src = ctx.createBufferSource();
+      src.buffer = silent;
+      src.connect(ctx.destination);
+      src.start(0);
+    } catch { /* ignore */ }
+  }
+  // Playing a silent HTMLAudio element inside the gesture also unlocks the iOS audio session.
+  try {
+    if (!practiceState.unlockAudioEl) {
+      const elx = new Audio(SILENT_WAV_URI);
+      elx.setAttribute("playsinline", "");
+      elx.preload = "auto";
+      practiceState.unlockAudioEl = elx;
+    }
+    const pr = practiceState.unlockAudioEl.play();
+    if (pr && pr.catch) pr.catch(() => {});
+  } catch { /* ignore */ }
+}
+
+async function resumePracticeAudioContext() {
+  const ctx = practiceState.audioCtx;
+  if (!ctx || ctx.state === "running") return;
+  try { await ctx.resume(); } catch { /* ignore */ }
+}
+
 async function ensurePracticeAudioReady() {
   const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  if (!AudioCtx) return;
-  if (!practiceState.audioCtx) {
-    practiceState.audioCtx = new AudioCtx();
+  if (!AudioCtx) {
+    practiceState.useHtmlAudio = true;
   }
-  if (practiceState.audioCtx.state === "suspended") {
-    try { await practiceState.audioCtx.resume(); } catch { /* ignore */ }
-  }
-  // Play silent 1-sample buffer immediately to unlock iOS Safari audio
-  try {
-    const silent = practiceState.audioCtx.createBuffer(1, 1, 22050);
-    const src = practiceState.audioCtx.createBufferSource();
-    src.buffer = silent;
-    src.connect(practiceState.audioCtx.destination);
-    src.start(0);
-  } catch { /* ignore */ }
+  await resumePracticeAudioContext();
 
   const soundCache = "caches" in window ? await caches.open(SOUND_CACHE_NAME).catch(() => null) : null;
   await Promise.all(
     PRACTICE_SOUND_NAMES.map(async (name) => {
-      if (practiceState.soundBuffers.has(name)) return;
-      const soundUrl = new URL(`../private/sounds/${name}.mp3.b64`, window.location.href).href;
+      if (practiceState.soundBuffers.has(name) || practiceState.soundDataUrls.has(name)) return;
+      const soundUrl = new URL("../private/sounds/" + name + ".mp3.b64", window.location.href).href;
       try {
         let resp = soundCache ? await soundCache.match(soundUrl) : null;
         if (!resp) {
@@ -1989,38 +2013,81 @@ async function ensurePracticeAudioReady() {
         }
         if (resp && resp.ok) {
           const b64Text = (await resp.text()).trim();
-          const bin = atob(b64Text);
-          const bytes = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-          const decoded = await practiceState.audioCtx.decodeAudioData(bytes.buffer.slice(0));
-          practiceState.soundBuffers.set(name, decoded);
+          practiceState.soundDataUrls.set(name, "data:audio/mpeg;base64," + b64Text);
+          if (practiceState.audioCtx) {
+            try {
+              const bin = atob(b64Text);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              const decoded = await practiceState.audioCtx.decodeAudioData(bytes.buffer.slice(0));
+              practiceState.soundBuffers.set(name, decoded);
+            } catch { /* HTMLAudio fallback below */ }
+          }
         }
-      } catch { /* fallback oscillator handles missing buffer */ }
+      } catch { /* fallback tone handles missing sound */ }
     })
   );
+  const allDecoded = PRACTICE_SOUND_NAMES.every((n) => practiceState.soundBuffers.has(n));
+  practiceState.useHtmlAudio = !practiceState.audioCtx || !allDecoded;
+  await resumePracticeAudioContext();
+}
+
+function playHtmlAudioCue(cueName) {
+  const url = practiceState.soundDataUrls.get(cueName);
+  if (!url) return false;
+  try {
+    if (!practiceState.htmlAudioPool.has(cueName)) practiceState.htmlAudioPool.set(cueName, []);
+    const pool = practiceState.htmlAudioPool.get(cueName);
+    let elx = pool.find((x) => x.paused || x.ended);
+    if (!elx) {
+      if (pool.length >= 3) {
+        elx = pool[0];
+      } else {
+        elx = new Audio(url);
+        elx.setAttribute("playsinline", "");
+        elx.preload = "auto";
+        pool.push(elx);
+      }
+    }
+    try { elx.currentTime = 0; } catch { /* ignore */ }
+    const pr = elx.play();
+    if (pr && pr.catch) pr.catch(() => {});
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function playPracticeCue(cueName, meta = {}) {
   const elapsedMs = Math.round(practiceState.running ? performance.now() - practiceState.startPerfMs : 0);
   if (!Array.isArray(window.__PRACTICE_EVENTS__)) window.__PRACTICE_EVENTS__ = [];
-  window.__PRACTICE_EVENTS__.push({ cue: cueName, elapsedMs, ...meta });
+  const ev = { cue: cueName, elapsedMs, ...meta };
+  window.__PRACTICE_EVENTS__.push(ev);
 
   const ctx = practiceState.audioCtx;
-  if (!ctx) return;
-  if (ctx.state === "suspended") {
-    ctx.resume().catch(() => {});
+  if (ctx && ctx.state !== "running") {
+    try { ctx.resume(); } catch { /* ignore */ }
   }
   const buf = practiceState.soundBuffers.get(cueName);
-  if (buf) {
+  if (ctx && buf && !practiceState.useHtmlAudio) {
     try {
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.connect(ctx.destination);
       src.start(0);
+      ev.output = "webaudio";
+      ev.ctxState = ctx.state;
+      if (!Array.isArray(window.__PRACTICE_AUDIO_LOG__)) window.__PRACTICE_AUDIO_LOG__ = [];
+      window.__PRACTICE_AUDIO_LOG__.push({ cue: cueName, ctxState: ctx.state, output: "webaudio" });
       return;
     } catch { /* fall through */ }
   }
-  // Gentle Web Audio fallback tone if buffer wasn't loaded
+  if (playHtmlAudioCue(cueName)) {
+    ev.output = "htmlaudio";
+    return;
+  }
+  if (!ctx) return;
+  // Gentle Web Audio fallback tone if the sound file wasn't loaded
   try {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -2031,6 +2098,7 @@ function playPracticeCue(cueName, meta = {}) {
     gain.connect(ctx.destination);
     osc.start();
     osc.stop(ctx.currentTime + 0.26);
+    ev.output = "tone";
   } catch { /* ignore */ }
 }
 
@@ -2224,11 +2292,12 @@ function startPracticeLoop() {
 async function startPracticeSession() {
   const active = getActiveHealingItems();
   if (active.length === 0) {
-    showToast("Add at least one item in Healing Hands first.");
+    showToast("Add at least one item in the Cycling List first.");
     return;
   }
   pauseArchiveRecordings();
-  // Unlock Web Audio synchronously within user gesture before awaiting
+  // Unlock Web Audio synchronously within the Play tap, before any await.
+  unlockPracticeAudioSync();
   const audioPrep = ensurePracticeAudioReady();
 
   const config = getPracticeConfig();
@@ -2242,6 +2311,7 @@ async function startPracticeSession() {
   }
 
   await audioPrep;
+  await resumePracticeAudioContext();
 
   window.__PRACTICE_EVENTS__ = [];
   practiceState.items = active;
@@ -2271,6 +2341,7 @@ function togglePracticePause() {
     clearPracticeTimers();
     $("practicePauseBtn").textContent = "▶ Resume";
   } else {
+    unlockPracticeAudioSync();
     practiceState.paused = false;
     practiceState.startPerfMs = performance.now() - practiceState.pausedElapsedMs;
     $("practicePauseBtn").textContent = "⏸ Pause";
@@ -2325,8 +2396,388 @@ function stopPracticeSession() {
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && practiceState.running && !practiceState.paused) {
     requestPracticeWakeLock();
+    resumePracticeAudioContext();
   }
 });
+
+
+// ---------- Cycling List: collapsible images, move-to-position ----------
+const healingImagesExpanded = new Set();
+
+function buildHealingPhotosStack(item, num) {
+  const photosStack = el("div", { class: "healing-photos-stack" });
+  for (const [slot, labelText, version] of [
+    ["dream", "Dream", item.dreamImageV],
+    ["outcome", "Outcome", item.outcomeImageV],
+  ]) {
+    const fig = el("figure", { class: "healing-photo-figure", dataset: { slot } });
+    const frame = el("div", { class: "healing-photo-frame" });
+    if (version) {
+      const loadingHint = el("div", { class: "healing-photo-empty" }, "Loading photo…");
+      frame.appendChild(loadingHint);
+      getHealingPhotoUrl(item.id, slot, version).then((objUrl) => {
+        if (!frame.isConnected) return;
+        frame.textContent = "";
+        if (objUrl) {
+          frame.appendChild(el("img", {
+            src: objUrl,
+            alt: (item.title || "Item " + num) + " — " + labelText,
+            loading: "lazy",
+          }));
+        } else {
+          frame.appendChild(el("div", { class: "healing-photo-empty" }, labelText + " photo unavailable"));
+        }
+      });
+    } else {
+      const emptyBox = el("div", { class: "healing-photo-empty" });
+      emptyBox.appendChild(el("span", { class: "healing-photo-empty-icon", "aria-hidden": "true" }, "🖼"));
+      emptyBox.appendChild(document.createTextNode("No " + labelText + " photo yet — tap Update to add"));
+      frame.appendChild(emptyBox);
+    }
+    fig.appendChild(frame);
+    fig.appendChild(el("figcaption", { class: "healing-photo-caption" }, labelText));
+    photosStack.appendChild(fig);
+  }
+  return photosStack;
+}
+
+function buildHealingImagesDropdown(item, num) {
+  const photoCount = (item.dreamImageV ? 1 : 0) + (item.outcomeImageV ? 1 : 0);
+  const wrap = el("div", { class: "healing-images-dropdown" });
+  const panelId = "healingImages-" + item.id;
+  const toggle = el("button", {
+    type: "button",
+    class: "healing-images-toggle",
+    "aria-controls": panelId,
+  });
+  const panel = el("div", { class: "healing-images-panel", id: panelId });
+  const render = () => {
+    const open = healingImagesExpanded.has(item.id);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.textContent = "";
+    toggle.appendChild(el("span", { class: "healing-images-caret", "aria-hidden": "true" }, open ? "▾" : "▸"));
+    toggle.appendChild(document.createTextNode(" Images" + (photoCount ? " (" + photoCount + ")" : "")));
+    panel.hidden = !open;
+    if (open && !panel.dataset.loaded) {
+      panel.dataset.loaded = "1";
+      panel.appendChild(buildHealingPhotosStack(item, num));
+    }
+  };
+  toggle.addEventListener("click", () => {
+    if (healingImagesExpanded.has(item.id)) healingImagesExpanded.delete(item.id);
+    else healingImagesExpanded.add(item.id);
+    render();
+  });
+  render();
+  wrap.appendChild(toggle);
+  wrap.appendChild(panel);
+  return wrap;
+}
+
+function setAllHealingImages(expand) {
+  healingImagesExpanded.clear();
+  if (expand) for (const it of state.healing) healingImagesExpanded.add(it.id);
+  renderHealing();
+}
+
+function makeHealingNumberButton(item, num, extraClass = "") {
+  return el("button", {
+    type: "button",
+    class: "healing-num-btn" + (extraClass ? " " + extraClass : ""),
+    "aria-label": "Item " + num + ". Tap to move to another position",
+    title: "Tap to move to another position",
+    onclick: (e) => {
+      e.stopPropagation();
+      openMoveItemModal(item.id);
+    },
+  }, "#" + num);
+}
+
+let moveItemTargetId = "";
+
+function openMoveItemModal(id) {
+  const idx = state.healing.findIndex((it) => it.id === id);
+  if (idx === -1) return;
+  const item = state.healing[idx];
+  const n = state.healing.length;
+  moveItemTargetId = id;
+  $("moveItemText").textContent = "“" + (item.title || "Empty slot") + "” is now #" + (idx + 1) + ". Type the position you want (1–" + n + ").";
+  $("moveItemLabel").textContent = "New position (1–" + n + ")";
+  $("moveItemInput").max = String(n);
+  $("moveItemInput").value = String(idx + 1);
+  $("moveItemMsg").textContent = "";
+  $("moveItemOverlay").hidden = false;
+  setTimeout(() => { $("moveItemInput").focus(); $("moveItemInput").select(); }, 40);
+}
+
+function closeMoveItemModal() {
+  $("moveItemOverlay").hidden = true;
+  moveItemTargetId = "";
+}
+
+async function submitMoveItem(e) {
+  e.preventDefault();
+  const n = state.healing.length;
+  const idx = state.healing.findIndex((it) => it.id === moveItemTargetId);
+  const target = parseInt($("moveItemInput").value, 10);
+  if (idx === -1) { closeMoveItemModal(); return; }
+  if (!Number.isInteger(target) || target < 1 || target > n) {
+    $("moveItemMsg").textContent = "Enter a position from 1 to " + n + ".";
+    return;
+  }
+  closeMoveItemModal();
+  if (target === idx + 1) return;
+  const ids = state.healing.map((it) => it.id);
+  const [moved] = ids.splice(idx, 1);
+  ids.splice(target - 1, 0, moved);
+  await reorderHealing(ids);
+  showToast("Moved to #" + target);
+}
+
+// ---------- Create Images (prompt builder) ----------
+const CI_STYLE_KEY = "jacobsHealingImageStyle";
+const CI_STYLES = {
+  realistic: { name: "Realistic", wording: "photorealistic, with natural lighting, true-to-life colors and fine detail" },
+  cartoon: { name: "Cartoon", wording: "a cartoon illustration with clean outlines, simple shapes and bright colors" },
+  dreamlike: { name: "Dream-like", wording: "dream-like, with soft glowing light, gentle haze and a dreamy atmosphere" },
+  painting: { name: "Colorful painting", wording: "a colorful painting with visible brush strokes and rich, vivid colors" },
+};
+const CI_URL_LIMIT = 6000;
+const CI_MIN_COMPLETE = 20;
+const ciState = { style: "realistic", refUrl: "", singleId: "" };
+
+function ciIsComplete(it) {
+  return !!(it && String(it.title || "").trim() && String(it.dream || "").trim() && String(it.outcome || "").trim());
+}
+
+function ciCompleteEntries() {
+  return state.healing.map((item, idx) => ({ item, num: idx + 1 })).filter((e) => ciIsComplete(e.item));
+}
+
+function ciOneLine(s) {
+  return String(s || "").replace(/\s+/g, " ").trim();
+}
+
+function buildImagePrompt(entries) {
+  const style = CI_STYLES[ciState.style] || CI_STYLES.realistic;
+  const hasRef = !!ciState.refUrl;
+  const count = entries.length * 2;
+  const lines = [];
+  lines.push("Please create " + count + " square 1:1 image" + (count === 1 ? "" : "s") + ".");
+  lines.push("");
+  lines.push("Style: " + style.name + " — " + style.wording + ".");
+  if (hasRef) {
+    lines.push("Main character(s): use the person or people in the attached reference photo as the main character(s) in every image.");
+  } else {
+    lines.push("Main character: a generic person, the same person in every image.");
+  }
+  lines.push("Keep the same main character(s) and the same style consistent across all images.");
+  lines.push("For each item below, create two images: a Dream scene based on the Dream text, and an Outcome scene based on the Outcome text.");
+  lines.push("Label or name each image with its number, for example \"Item 1 Dream\" and \"Item 1 Outcome\".");
+  for (const { item, num } of entries) {
+    lines.push("");
+    lines.push("Item " + num + ": " + ciOneLine(item.title));
+    lines.push("Item " + num + " Dream: " + ciOneLine(item.dream));
+    lines.push("Item " + num + " Outcome: " + ciOneLine(item.outcome));
+  }
+  return lines.join("\n");
+}
+
+function setCiDisabledLook(btn, disabled) {
+  if (!btn) return;
+  btn.setAttribute("aria-disabled", String(disabled));
+  btn.classList.toggle("is-locked", disabled);
+}
+
+function showCiNotice() {
+  $("ciNoticeOverlay").hidden = false;
+  setTimeout(() => $("ciNoticeOkBtn").focus(), 30);
+}
+
+function updateCreateImagesView() {
+  if (!$("healingCreateImagesView")) return;
+  for (const input of document.querySelectorAll('input[name="ciStyle"]')) {
+    input.checked = input.value === ciState.style;
+  }
+  const complete = ciCompleteEntries();
+  const ready = complete.length >= CI_MIN_COMPLETE;
+  $("ciProgress").textContent = Math.min(complete.length, CI_MIN_COMPLETE) + " of " + CI_MIN_COMPLETE + " complete"
+    + (complete.length > CI_MIN_COMPLETE ? " (" + complete.length + " complete in total)" : "");
+  $("ciFullPrompt").value = complete.length ? buildImagePrompt(complete) : "No complete items yet. An item is complete when its Title, Dream and Outcome are all filled in.";
+  for (const id of ["ciCopyFullBtn", "ciSendFullBtn", "ciBatchToggleBtn"]) setCiDisabledLook($(id), !ready);
+
+  const batchList = $("ciBatchList");
+  batchList.textContent = "";
+  for (let i = 0; i < complete.length; i += 5) {
+    const chunk = complete.slice(i, i + 5);
+    const label = "Items " + chunk[0].num + "–" + chunk[chunk.length - 1].num + " (" + chunk.length * 2 + " images)";
+    batchList.appendChild(el("button", {
+      type: "button",
+      class: "btn btn-ghost btn-sm",
+      onclick: () => copyPromptText(buildImagePrompt(chunk), "Copied " + label),
+    }, "Copy " + label));
+  }
+  if (!ready) batchList.hidden = true;
+
+  const sel = $("ciSingleSelect");
+  const prev = ciState.singleId;
+  sel.textContent = "";
+  state.healing.forEach((item, idx) => {
+    const opt = el("option", { value: item.id }, "#" + (idx + 1) + " " + (item.title || "(Empty slot)") + (ciIsComplete(item) ? "" : " — incomplete"));
+    sel.appendChild(opt);
+  });
+  if (prev && state.healing.some((it) => it.id === prev)) sel.value = prev;
+  else if (state.healing.length) ciState.singleId = sel.value;
+  updateCiSingle();
+
+  $("ciRefNote").hidden = !ciState.refUrl;
+}
+
+function updateCiSingle() {
+  const item = state.healing.find((it) => it.id === ciState.singleId);
+  const idx = state.healing.indexOf(item);
+  const ok = ciIsComplete(item);
+  $("ciSinglePrompt").value = ok
+    ? buildImagePrompt([{ item, num: idx + 1 }])
+    : "This item is not complete yet. Fill in its Title, Dream and Outcome to create its prompt.";
+  $("ciCopySingleBtn").disabled = !ok;
+  $("ciSendSingleBtn").disabled = !ok;
+  $("ciSingleHint").textContent = ok ? "Single-item prompts make 2 images." : "";
+}
+
+async function copyPromptText(text, okMsg = "Prompt copied") {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(okMsg);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      showToast(ok ? okMsg : "Could not copy. Select the prompt text and copy it.");
+      return ok;
+    } catch {
+      showToast("Could not copy. Select the prompt text and copy it.");
+      return false;
+    }
+  }
+}
+
+async function sendPromptToGrok(text) {
+  const tooLong = encodeURIComponent(text).length > CI_URL_LIMIT;
+  const url = tooLong ? "https://grok.com/" : "https://grok.com/?q=" + encodeURIComponent(text);
+  const win = window.open(url, "_blank");
+  if (win) { try { win.opener = null; } catch { /* ignore */ } }
+  if (tooLong) {
+    await copyPromptText(text, "Prompt copied, paste it into Grok");
+  } else if (ciState.refUrl) {
+    showToast("Attach your reference photo in Grok");
+  }
+  if (!win) showToast("Pop-up blocked. Use Copy prompt, then open grok.com.");
+}
+
+function fullListGuard(action) {
+  if (ciCompleteEntries().length < CI_MIN_COMPLETE) {
+    showCiNotice();
+    return;
+  }
+  action();
+}
+
+function openCreateImagesForItem(id) {
+  ciState.singleId = id;
+  closeHealingEditModal();
+  setHealingView("create-images");
+  const card = $("ciSingleSelect");
+  if (card) card.scrollIntoView({ block: "center" });
+}
+
+function clearCreateImagesReference() {
+  if (ciState.refUrl) {
+    try { URL.revokeObjectURL(ciState.refUrl); } catch { /* ignore */ }
+  }
+  ciState.refUrl = "";
+  const prev = $("ciRefPreview");
+  if (prev) {
+    prev.textContent = "";
+    prev.appendChild(el("span", { class: "photo-placeholder-text" }, "No photo"));
+  }
+  if ($("ciRefInput")) $("ciRefInput").value = "";
+  if ($("ciRefRemoveBtn")) $("ciRefRemoveBtn").hidden = true;
+  if ($("ciRefNote")) $("ciRefNote").hidden = true;
+}
+
+function wireCreateImagesAndMove() {
+  try {
+    const saved = localStorage.getItem(CI_STYLE_KEY);
+    if (saved && CI_STYLES[saved]) ciState.style = saved;
+  } catch { /* ignore */ }
+
+  for (const input of document.querySelectorAll('input[name="ciStyle"]')) {
+    input.addEventListener("change", () => {
+      if (!input.checked || !CI_STYLES[input.value]) return;
+      ciState.style = input.value;
+      try { localStorage.setItem(CI_STYLE_KEY, ciState.style); } catch { /* ignore */ }
+      updateCreateImagesView();
+    });
+  }
+
+  $("ciRefInput").addEventListener("change", (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    if (ciState.refUrl) { try { URL.revokeObjectURL(ciState.refUrl); } catch { /* ignore */ } }
+    ciState.refUrl = URL.createObjectURL(file);
+    const prev = $("ciRefPreview");
+    prev.textContent = "";
+    prev.appendChild(el("img", { src: ciState.refUrl, alt: "Reference photo preview" }));
+    $("ciRefRemoveBtn").hidden = false;
+    updateCreateImagesView();
+  });
+  $("ciRefRemoveBtn").addEventListener("click", () => {
+    clearCreateImagesReference();
+    updateCreateImagesView();
+  });
+
+  $("ciCopyFullBtn").addEventListener("click", () => fullListGuard(() => copyPromptText($("ciFullPrompt").value)));
+  $("ciSendFullBtn").addEventListener("click", () => fullListGuard(() => sendPromptToGrok($("ciFullPrompt").value)));
+  $("ciBatchToggleBtn").addEventListener("click", () => fullListGuard(() => {
+    const list = $("ciBatchList");
+    list.hidden = !list.hidden;
+    $("ciBatchToggleBtn").setAttribute("aria-expanded", String(!list.hidden));
+  }));
+  $("ciSingleSelect").addEventListener("change", (e) => {
+    ciState.singleId = e.target.value;
+    updateCiSingle();
+  });
+  $("ciCopySingleBtn").addEventListener("click", () => copyPromptText($("ciSinglePrompt").value));
+  $("ciSendSingleBtn").addEventListener("click", () => sendPromptToGrok($("ciSinglePrompt").value));
+  $("ciNoticeOkBtn").addEventListener("click", () => { $("ciNoticeOverlay").hidden = true; });
+
+  $("healingEditCreateImagesBtn").addEventListener("click", () => {
+    const id = $("healingEditId").value;
+    const item = state.healing.find((it) => it.id === id);
+    if (!item) { showToast("Save this item first."); return; }
+    const changed = $("healingTitleInput").value.trim() !== (item.title || "")
+      || $("healingDreamInput").value.trim() !== (item.dream || "")
+      || $("healingOutcomeInput").value.trim() !== (item.outcome || "");
+    if (!ciIsComplete(item)) { showToast("Fill in this item's Title, Dream and Outcome first."); return; }
+    openCreateImagesForItem(id);
+    if (changed) showToast("Prompt uses the saved text. Save your changes first to include them.");
+  });
+
+  $("expandAllImagesBtn").addEventListener("click", () => setAllHealingImages(true));
+  $("collapseAllImagesBtn").addEventListener("click", () => setAllHealingImages(false));
+
+  $("moveItemForm").addEventListener("submit", submitMoveItem);
+  $("moveItemCancelBtn").addEventListener("click", closeMoveItemModal);
+}
 
 function wireEvents() {
   // The tabs are plain <a href> links and navigate to their own URLs.
@@ -2553,6 +3004,8 @@ function wireEvents() {
 
 
   // Healing dropdown, add, edit modal & trash modal
+  wireCreateImagesAndMove();
+
   $("healingViewSelect").addEventListener("change", (e) => {
     setHealingView(e.target.value);
   });

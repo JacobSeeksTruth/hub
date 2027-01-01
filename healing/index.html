@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../private/style.css?v=20270101-6">
+  <link rel="stylesheet" href="../private/style.css?v=20270101-7">
 </head>
 <body data-tab="healing">
   <header class="hero">
@@ -244,9 +244,10 @@
         <div class="healing-topbar">
           <label class="sr-only" for="healingViewSelect">Healing Section</label>
           <select id="healingViewSelect" class="input healing-view-select" aria-label="Healing section">
-            <option value="healing-hands">Healing Hands</option>
+            <option value="healing-hands">Cycling List</option>
             <option value="quick-list">Quick List</option>
             <option value="practice">Practice</option>
+            <option value="create-images">Create Images</option>
             <option value="instructions">Instructions</option>
           </select>
           <button id="addHealingBtn" class="btn btn-primary healing-add-btn" type="button">+ Add Item</button>
@@ -254,18 +255,80 @@
 
         <div id="healingListMeta" class="list-meta">
           <span id="healingCountLabel">20 slots (7 filled) &middot; Max 50</span>
-          <button id="healingOfflineBtn" class="btn btn-ghost btn-xs healing-offline-btn" type="button">&#11015; Save Offline</button>
-          <span class="drag-hint">Drag &#8942;&#8942; to reorder</span>
+          <button id="healingOfflineBtn" class="btn btn-ghost btn-xs healing-offline-btn" type="button" title="Downloads all your photos and Practice sounds to this phone so Practice works with no signal and doesn't use data later. Photos also save automatically the first time you view them." aria-describedby="healingOfflineHelper">&#11015; Save Offline</button>
+          <span class="drag-hint">Drag &#8942;&#8942; or tap a number to reorder</span>
+        </div>
+        <p class="offline-helper" id="healingOfflineHelper">Downloads all your photos and Practice sounds to this phone so Practice works with no signal and doesn&rsquo;t use data later. Photos also save automatically the first time you view them.</p>
+        <div class="image-toggle-row" id="healingImageToggleRow">
+          <button id="expandAllImagesBtn" class="btn btn-ghost btn-xs" type="button">&#9662; Expand all images</button>
+          <button id="collapseAllImagesBtn" class="btn btn-ghost btn-xs" type="button">&#9656; Collapse all images</button>
         </div>
 
-        <!-- View 1: Healing Hands (Main List) -->
+        <!-- View 1: Cycling List (Main List) -->
         <div id="healingHandsView">
-          <ul id="healingHandsList" class="item-list" aria-label="Healing Hands dream list"></ul>
+          <ul id="healingHandsList" class="item-list" aria-label="Cycling List dream list"></ul>
         </div>
 
         <!-- View 2: Quick List (Compact Titles) -->
         <div id="healingQuickView" hidden>
           <ul id="healingQuickList" class="item-list" aria-label="Quick List titles"></ul>
+        </div>
+
+        <!-- View: Create Images (prompt builder) -->
+        <div id="healingCreateImagesView" hidden>
+          <div class="ci-card">
+            <h2 class="card-title">&#127912; Create Images</h2>
+            <p class="muted-copy">Build a prompt that asks Grok to create 2 square images for each complete item: a Dream scene and an Outcome scene.</p>
+
+            <div class="ci-section-label" id="ciStyleLabel">Image style</div>
+            <div class="ci-style-grid" role="radiogroup" aria-labelledby="ciStyleLabel">
+              <label class="ci-style-card"><input type="radio" name="ciStyle" value="realistic" checked><span class="ci-style-name">Realistic</span></label>
+              <label class="ci-style-card"><input type="radio" name="ciStyle" value="cartoon"><span class="ci-style-name">Cartoon</span></label>
+              <label class="ci-style-card"><input type="radio" name="ciStyle" value="dreamlike"><span class="ci-style-name">Dream-like</span></label>
+              <label class="ci-style-card"><input type="radio" name="ciStyle" value="painting"><span class="ci-style-name">Colorful painting</span></label>
+            </div>
+
+            <div class="ci-section-label">Reference photo (optional)</div>
+            <p class="muted-copy ci-small">Add a photo of you, or you and someone else, or your family. It stays on this phone and is never uploaded.</p>
+            <div class="ci-ref-row">
+              <div class="ci-ref-preview" id="ciRefPreview"><span class="photo-placeholder-text">No photo</span></div>
+              <div class="ci-ref-actions">
+                <label class="btn btn-ghost btn-sm photo-file-btn">Choose Photo<input id="ciRefInput" type="file" accept="image/*" hidden></label>
+                <button id="ciRefRemoveBtn" class="btn btn-danger-ghost btn-sm" type="button" hidden>Remove</button>
+              </div>
+            </div>
+            <p class="ci-ref-note" id="ciRefNote" hidden>Grok can&rsquo;t receive your photo through the link, so attach it in Grok after it opens.</p>
+
+            <hr class="ci-divider">
+
+            <h3 class="ci-subhead">Full list</h3>
+            <p class="ci-progress" id="ciProgress">0 of 20 complete</p>
+            <label class="field" for="ciFullPrompt"><span class="sr-only">Full list prompt</span></label>
+            <textarea id="ciFullPrompt" class="input textarea ci-prompt" rows="10" readonly aria-label="Full list prompt"></textarea>
+            <div class="btn-row ci-btn-row">
+              <button id="ciCopyFullBtn" class="btn btn-primary" type="button" aria-disabled="true">Copy prompt</button>
+              <button id="ciSendFullBtn" class="btn ci-send-btn" type="button" aria-disabled="true">Send to Grok</button>
+            </div>
+            <div class="ci-batch-block">
+              <button id="ciBatchToggleBtn" class="btn btn-ghost btn-sm" type="button" aria-disabled="true" aria-expanded="false" aria-controls="ciBatchList">Copy in batches of 5 items</button>
+              <p class="muted-copy ci-small">Image tools may limit how many images they make per request. Each batch asks for 5 items (10 images).</p>
+              <div id="ciBatchList" class="ci-batch-list" hidden></div>
+            </div>
+
+            <hr class="ci-divider">
+
+            <h3 class="ci-subhead">Single item</h3>
+            <label class="field">
+              <span>Choose an item</span>
+              <select id="ciSingleSelect" class="input"></select>
+            </label>
+            <textarea id="ciSinglePrompt" class="input textarea ci-prompt" rows="8" readonly aria-label="Single item prompt"></textarea>
+            <div class="btn-row ci-btn-row">
+              <button id="ciCopySingleBtn" class="btn btn-primary" type="button">Copy prompt</button>
+              <button id="ciSendSingleBtn" class="btn ci-send-btn" type="button">Send to Grok</button>
+            </div>
+            <p class="muted-copy ci-small" id="ciSingleHint"></p>
+          </div>
         </div>
 
         <!-- View 3: Instructions (Faithful layman's summary of Jacob's PDF) -->
@@ -410,9 +473,10 @@
             </div>
 
             <div class="practice-offline-row">
-              <button id="practiceOfflineBtn" class="btn btn-ghost btn-sm" type="button">&#11015; Save for Offline</button>
+              <button id="practiceOfflineBtn" class="btn btn-ghost btn-sm" type="button" title="Downloads all your photos and Practice sounds to this phone so Practice works with no signal and doesn't use data later. Photos also save automatically the first time you view them." aria-describedby="practiceOfflineHelper">&#11015; Save for Offline</button>
               <span id="practiceOfflineStatus" class="muted-copy"></span>
             </div>
+            <p class="offline-helper" id="practiceOfflineHelper">Downloads all your photos and Practice sounds to this phone so Practice works with no signal and doesn&rsquo;t use data later. Photos also save automatically the first time you view them.</p>
           </div>
 
           <!-- Archive Recordings Placeholder -->
@@ -577,6 +641,7 @@
         <div class="btn-row">
           <button id="healingEditSubmitBtn" class="btn btn-primary" type="submit">Save</button>
           <button id="healingEditCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+          <button id="healingEditCreateImagesBtn" class="btn btn-ghost" type="button">&#127912; Create images</button>
         </div>
         <p id="healingEditMsg" class="form-msg" role="alert"></p>
       </form>
@@ -664,9 +729,38 @@
     </div>
   </div>
 
+  <!-- Move to Position Modal -->
+  <div id="moveItemOverlay" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="moveItemHeading">
+    <div class="modal-box confirm-box">
+      <h2 id="moveItemHeading" class="card-title">Move item</h2>
+      <p id="moveItemText" class="muted-copy"></p>
+      <form id="moveItemForm" class="stack-form">
+        <label class="field">
+          <span id="moveItemLabel">New position</span>
+          <input id="moveItemInput" class="input" type="number" inputmode="numeric" min="1" step="1">
+        </label>
+        <p id="moveItemMsg" class="form-msg" role="alert"></p>
+        <div class="btn-row">
+          <button id="moveItemSubmitBtn" class="btn btn-primary" type="submit">Move</button>
+          <button id="moveItemCancelBtn" class="btn btn-ghost" type="button">Cancel</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Complete List Notice -->
+  <div id="ciNoticeOverlay" class="modal-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="ciNoticeText">
+    <div class="modal-box confirm-box">
+      <p id="ciNoticeText" class="ci-notice-text">Complete your list of 20 items first.</p>
+      <div class="btn-row">
+        <button id="ciNoticeOkBtn" class="btn btn-primary" type="button">OK</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script>window.__INITIAL_TAB__ = "healing";</script>
-  <script src="../private/app.js?v=20270101-6"></script>
+  <script src="../private/app.js?v=20270101-7"></script>
 </body>
 </html>
