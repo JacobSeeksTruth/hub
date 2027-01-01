@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../private/style.css">
+  <link rel="stylesheet" href="../private/style.css?v=20270101-2">
 </head>
 <body data-tab="notes">
   <header class="hero">
@@ -58,15 +58,15 @@
     </div>
 
     <div class="tab-bar" role="tablist" aria-label="Sections">
-      <button id="tabBookmarksBtn" class="tab-btn" type="button" role="tab" aria-selected="false" data-target="bookmarks">
-        &#128278; Bookmarks
-      </button>
-      <button id="tabNotesBtn" class="tab-btn active" type="button" role="tab" aria-selected="true" data-target="notes">
+      <a id="tabNotesBtn" class="tab-btn active" role="tab" href="/hub/notes/" aria-controls="notesPanel" aria-selected="true" data-target="notes">
         &#128221; Notes
-      </button>
-      <button id="tabHealingBtn" class="tab-btn" type="button" role="tab" aria-selected="false" data-target="healing">
+      </a>
+      <a id="tabBookmarksBtn" class="tab-btn" role="tab" href="/hub/bookmarks/" aria-controls="bookmarksPanel" aria-selected="false" data-target="bookmarks">
+        &#128278; Bookmarks
+      </a>
+      <a id="tabHealingBtn" class="tab-btn" role="tab" href="/hub/healing/" aria-controls="healingPanel" aria-selected="false" data-target="healing">
         &#10024; Healing
-      </button>
+      </a>
     </div>
   </header>
 
@@ -469,6 +469,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script>window.__INITIAL_TAB__ = "notes";</script>
-  <script src="../private/app.js"></script>
+  <script src="../private/app.js?v=20270101-2"></script>
 </body>
 </html>

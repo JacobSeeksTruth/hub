@@ -176,14 +176,12 @@ function setupMenuAndTheme() {
 
   $("lockMenuBtn").addEventListener("click", async () => {
     closeMenu();
-    try {
-      await apiRequest("/api/lock", { method: "POST" });
-    } catch { /* ignore */ }
+    const locking = apiRequest("/api/lock", { method: "POST", keepalive: true });
+    // Hide and erase private content immediately, before the network request finishes.
     clearSession();
-    state.bookmarks = [];
-    state.notes = [];
     closeReader();
     showLockGate("Locked.");
+    try { await locking; } catch { /* ignore */ }
   });
 }
 
@@ -193,13 +191,10 @@ function detectInitialTab() {
   if (h === "#healing") return "healing";
   if (h === "#notes" || h.startsWith("#note/")) return "notes";
   if (h === "#bookmarks" || h.startsWith("#bookmark/")) return "bookmarks";
-  if (window.__INITIAL_TAB__ === "healing" || window.__INITIAL_TAB__ === "notes" || window.__INITIAL_TAB__ === "bookmarks") {
-    return window.__INITIAL_TAB__;
-  }
-  const p = location.pathname.toLowerCase();
-  if (p.includes("/healing")) return "healing";
-  if (p.includes("/notes")) return "notes";
-  return "bookmarks";
+  const m = location.pathname.toLowerCase().match(/\/(bookmarks|notes|healing)(\/(?:index\.html)?)?$/);
+  if (m) return m[1];
+  if (["bookmarks", "notes", "healing"].includes(window.__INITIAL_TAB__)) return window.__INITIAL_TAB__;
+  return "notes";
 }
 
 function setActiveTab(tabName, updateUrl = true) {
@@ -217,6 +212,10 @@ function setActiveTab(tabName, updateUrl = true) {
   $("tabNotesBtn").setAttribute("aria-selected", String(isNotes));
   $("tabHealingBtn").classList.toggle("active", isHealing);
   $("tabHealingBtn").setAttribute("aria-selected", String(isHealing));
+  for (const id of ["tabNotesBtn", "tabBookmarksBtn", "tabHealingBtn"]) {
+    if ($(id).classList.contains("active")) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
 
   const copy = {
     bookmarks: {
@@ -297,7 +296,35 @@ function showOfflineState() {
   $("healingTrashMenuBtn").hidden = true;
 }
 
+function clearPrivateContent() {
+  state.bookmarks = [];
+  state.notes = [];
+  state.healing = [];
+  state.healingTrash = [];
+  state.readerItem = null;
+  state.pendingDelete = null;
+  for (const id of ["bmList", "noteList", "healingHandsList", "healingQuickList", "healingTrashList",
+    "readerTitle", "readerMeta", "readerTags", "readerBody", "readerNoteText", "readerUrlHint",
+    "confirmText", "toast"]) {
+    const node = $(id);
+    if (node) node.textContent = "";
+  }
+  for (const node of document.querySelectorAll(".modal-overlay")) node.hidden = true;
+  for (const form of document.querySelectorAll("#appShell form, .modal-overlay form")) {
+    form.reset();
+    for (const input of form.querySelectorAll("input, textarea")) input.value = "";
+  }
+  for (const id of ["quickSaveCard", "noteFormCard", "bookmarkletCard"]) {
+    if ($(id)) $(id).hidden = true;
+  }
+  // Clear the saved reader link.
+  for (const id of ["readerLinkBtn"]) {
+    if ($(id)) $(id).removeAttribute("href");
+  }
+}
+
 function showLockGate(message = "") {
+  if (!state.token) clearPrivateContent();
   $("offlineBanner").hidden = true;
   $("lockGate").hidden = false;
   $("appShell").hidden = true;
@@ -1084,7 +1111,7 @@ function closeReader() {
   $("readerOverlay").hidden = true;
   state.readerItem = null;
   if (location.hash.startsWith("#bookmark/") || location.hash.startsWith("#note/")) {
-    history.replaceState(null, "", state.tab === "notes" ? "#notes" : "#bookmarks");
+    history.replaceState(null, "", location.pathname + location.search);
   }
 }
 
@@ -1398,8 +1425,13 @@ function renderHealing() {
 }
 
 function wireEvents() {
-  $("tabBookmarksBtn").addEventListener("click", () => setActiveTab("bookmarks", true));
-  $("tabNotesBtn").addEventListener("click", () => setActiveTab("notes", true));
+  // The tabs are plain <a href> links and navigate to their own URLs.
+  if (location.hostname === "127.0.0.1" || location.hostname === "localhost") {
+    for (const link of document.querySelectorAll("a.tab-btn")) {
+      link.setAttribute("href", "/hub/" + link.dataset.target + "/" + location.search);
+    }
+  }
+
   window.addEventListener("hashchange", handleHashNavigation);
 
   $("retryConnBtn").addEventListener("click", checkBackendAndBoot);
@@ -1430,8 +1462,15 @@ function wireEvents() {
       } else {
         state.token = res.data.token;
         sessionStorage.setItem(SESSION_KEY, state.token);
-        await loadAllData();
-        showAppShell();
+        const loaded = await loadAllData();
+        if (loaded) {
+          showAppShell();
+        } else if (state.token) {
+          const locking = apiRequest("/api/lock", { method: "POST" });
+          clearSession();
+          showLockGate("Could not load your private data. Please try unlocking again.");
+          try { await locking; } catch { /* ignore */ }
+        }
       }
     } catch {
       $("unlockMsg").textContent = "Could not reach private storage.";
@@ -1698,3 +1737,12 @@ setupMenuAndTheme();
 wireEvents();
 setActiveTab(detectInitialTab(), false);
 checkBackendAndBoot();
+
+// If the browser restores a cached page with Back/Forward, recheck the current session.
+window.addEventListener("pageshow", (e) => {
+  if (e.persisted) {
+    $("appShell").hidden = true;
+    clearPrivateContent();
+    location.reload();
+  }
+});
