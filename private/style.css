@@ -1209,3 +1209,25 @@ body.dark-mode .mini-btn-del {
   color: var(--muted-text);
   margin-top: 4px;
 }
+
+/* Tab links keep the original tab button appearance */
+.tab-bar a.tab-btn,
+.tab-bar a.tab-btn:link,
+.tab-bar a.tab-btn:visited {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  text-align: center;
+  text-decoration: none;
+  color: var(--hero-text);
+}
+.tab-bar a.tab-btn.active,
+.tab-bar a.tab-btn.active:link,
+.tab-bar a.tab-btn.active:visited {
+  color: var(--text-color);
+}
+.tab-bar a.tab-btn:focus-visible {
+  outline: 2px solid var(--hero-text);
+  outline-offset: -4px;
+}
