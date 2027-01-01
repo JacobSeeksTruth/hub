@@ -1198,6 +1198,21 @@ body.dark-mode .mini-btn-del {
 .trash-badge {
   margin-left: auto;
   background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.field-hint {
+  font-size: 12.5px;
+  color: var(--muted-text);
+  margin-top: 4px;
+}
+
+.healing-card-body { min-width: 0; }
+.list-meta { flex-wrap: wrap; gap: 6px; }
+
 
 /* ============================================================
    HEALING PHOTOS (Top-Bottom Mobile Layout) & UPLOAD MODAL
