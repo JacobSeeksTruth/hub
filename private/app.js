@@ -1566,7 +1566,7 @@ async function saveAllForOffline(statusEl, triggerBtn) {
     let soundCount = 0;
     const soundCache = "caches" in window ? await caches.open(SOUND_CACHE_NAME).catch(() => null) : null;
     for (const name of PRACTICE_SOUND_NAMES) {
-      const soundUrl = new URL(`../private/sounds/${name}.mp3`, window.location.href).href;
+      const soundUrl = new URL(`../private/sounds/${name}.mp3.b64`, window.location.href).href;
       try {
         let ok = false;
         if (soundCache) {
@@ -1963,7 +1963,7 @@ async function ensurePracticeAudioReady() {
   await Promise.all(
     PRACTICE_SOUND_NAMES.map(async (name) => {
       if (practiceState.soundBuffers.has(name)) return;
-      const soundUrl = new URL(`../private/sounds/${name}.mp3`, window.location.href).href;
+      const soundUrl = new URL(`../private/sounds/${name}.mp3.b64`, window.location.href).href;
       try {
         let resp = soundCache ? await soundCache.match(soundUrl) : null;
         if (!resp) {
@@ -1973,8 +1973,11 @@ async function ensurePracticeAudioReady() {
           }
         }
         if (resp && resp.ok) {
-          const arrBuf = await resp.arrayBuffer();
-          const decoded = await practiceState.audioCtx.decodeAudioData(arrBuf.slice(0));
+          const b64Text = (await resp.text()).trim();
+          const bin = atob(b64Text);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          const decoded = await practiceState.audioCtx.decodeAudioData(bytes.buffer.slice(0));
           practiceState.soundBuffers.set(name, decoded);
         }
       } catch { /* fallback oscillator handles missing buffer */ }
