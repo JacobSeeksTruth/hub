@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../private/style.css?v=20270101-7">
+  <link rel="stylesheet" href="../private/style.css?v=20270101-8">
 </head>
 <body data-tab="notes">
   <header class="hero">
@@ -734,7 +734,7 @@
     <div class="modal-box confirm-box">
       <h2 id="moveItemHeading" class="card-title">Move item</h2>
       <p id="moveItemText" class="muted-copy"></p>
-      <form id="moveItemForm" class="stack-form">
+      <form id="moveItemForm" class="stack-form" novalidate>
         <label class="field">
           <span id="moveItemLabel">New position</span>
           <input id="moveItemInput" class="input" type="number" inputmode="numeric" min="1" step="1">
@@ -761,6 +761,6 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <script>window.__INITIAL_TAB__ = "notes";</script>
-  <script src="../private/app.js?v=20270101-7"></script>
+  <script src="../private/app.js?v=20270101-8"></script>
 </body>
 </html>
